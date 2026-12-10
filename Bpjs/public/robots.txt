@@ -1,0 +1,12 @@
+User-agent: *
+Disallow: /admin
+Disallow: /petugas
+Disallow: /dashboard
+Disallow: /portal-admin
+Disallow: /login
+Disallow: /register
+Disallow: /verify-otp
+Disallow: /captcha
+Allow: /
+
+Sitemap: http://localhost:8080/sitemap.xml
