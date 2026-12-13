@@ -32,6 +32,7 @@ $routes->post('lupa-password', 'ForgotPasswordController::sendOtp');
 $routes->get('reset-password', 'ForgotPasswordController::resetForm');
 $routes->post('reset-password', 'ForgotPasswordController::processReset');
 $routes->post('reset-password/resend', 'ForgotPasswordController::resendOtp');
+$routes->post('lupa-password/dari-profil', 'ForgotPasswordController::sendOtpFromProfile');
 
 // Route Dashboard Utama & Layanan Mobile JKN Peserta (Dilindungi AuthFilter)
 $routes->group('dashboard', ['filter' => 'auth'], static function ($routes) {
@@ -128,6 +129,8 @@ $routes->group('petugas', ['filter' => 'petugas'], static function ($routes) {
 // Route Panel Admin (Dilindungi AdminFilter — seluruh aksi ubah/hapus wajib POST + CSRF)
 $routes->group('admin', ['filter' => 'admin'], static function ($routes) {
     $routes->get('dashboard', 'Admin::index');
+    $routes->get('profil', 'Admin::profil');
+    $routes->post('profil/update', 'Admin::updateProfil');
     $routes->get('statistik', 'Admin::statistik');
     $routes->post('statistik/update', 'Admin::updateStatistik');
     $routes->get('aktivitas', 'Admin::aktivitas');

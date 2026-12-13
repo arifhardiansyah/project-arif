@@ -119,5 +119,6 @@ $metaRobots   = (string) ($meta_robots ?? ($isPrivate ? 'noindex, nofollow' : 'i
     </script>
     <?= $this->renderSection('extra-js') ?>
     <?= view('components/floating_notifications') ?>
+    <?= view('components/lang_engine') ?>
 </body>
 </html>

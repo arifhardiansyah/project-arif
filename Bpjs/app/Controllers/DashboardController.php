@@ -10,10 +10,24 @@ use Config\Services;
 
 class DashboardController extends BaseController
 {
+    protected function jsonFeedback(bool $ok, string $message, array $extra = [], int $statusCode = 200)
+    {
+        return $this->response->setStatusCode($statusCode)->setJSON(array_merge([
+            'ok'         => $ok,
+            'message'    => $message,
+            'csrf_token' => csrf_token(),
+            'csrf_hash'  => csrf_hash(),
+        ], $extra));
+    }
+
     protected function requireLogin(string $featureLabel = 'halaman ini')
     {
         $session = session();
         if (!$session->get('isLoggedIn')) {
+            if ($this->request->isAJAX()) {
+                return $this->jsonFeedback(false, 'Sesi login Anda telah berakhir. Silakan login kembali.', [], 401);
+            }
+
             if (strtolower($this->request->getMethod()) === 'get') {
                 $path = '/' . ltrim(uri_string(), '/');
                 if (str_starts_with($path, '/dashboard')) {
@@ -50,30 +64,30 @@ class DashboardController extends BaseController
                 ->join('kantor_cabang kc', 'kc.kode_cabang = pendaftar.kode_cabang', 'left');
         }
 
-        $pendaftar             = $builder->where('pendaftar.nik_pendaftar', $nik)->get()->getRowArray();
-        $verifikasi            = null;
-        $pembayaran            = null;
-        $riwayatTagihan        = [];
-        $tagihanBelum          = [];
-        $pendingTransactions   = [];
-        $cetakKartu            = null;
-        $faskesAktif           = [];
-        $alamatAktif           = null;
-        $hasEverLunas          = false;
-        $isAktif               = false;
-        $isMenunggak           = false;
-        $isMasaTunggu          = false;
-        $tglBisaBayar          = null;
-        $sisaHariTunggu        = 0;
-        $isLewatTgl10          = false;
-        $jumlahTunggakan       = 0;
-        $totalTunggakan        = 0;
-        $totalBelumBayar       = 0;
-        $bulanTerbayarMuka     = 0;
-        $lunasSampaiLabel      = null;
-        $isPengawasanDenda45   = false;
-        $denda45SampaiLabel    = null;
-        $statusKepesertaan     = 'BELUM_DAFTAR';
+        $pendaftar           = $builder->where('pendaftar.nik_pendaftar', $nik)->get()->getRowArray();
+        $verifikasi          = null;
+        $pembayaran          = null;
+        $riwayatTagihan      = [];
+        $tagihanBelum        = [];
+        $pendingTransactions = [];
+        $cetakKartu          = null;
+        $faskesAktif         = [];
+        $alamatAktif         = null;
+        $hasEverLunas        = false;
+        $isAktif             = false;
+        $isMenunggak         = false;
+        $isMasaTunggu        = false;
+        $tglBisaBayar        = null;
+        $sisaHariTunggu      = 0;
+        $isLewatTgl10        = false;
+        $jumlahTunggakan     = 0;
+        $totalTunggakan      = 0;
+        $totalBelumBayar     = 0;
+        $bulanTerbayarMuka   = 0;
+        $lunasSampaiLabel    = null;
+        $isPengawasanDenda45 = false;
+        $denda45SampaiLabel  = null;
+        $statusKepesertaan   = 'BELUM_DAFTAR';
 
         if ($pendaftar) {
             $verifikasi = $db->table('verifikasi_pendaftaran v')
@@ -99,7 +113,6 @@ class DashboardController extends BaseController
             $bulanTerbayarMuka = (int) ($summary['bulan_terbayar_muka'] ?? 0);
             $lunasSampaiLabel  = $summary['lunas_sampai_label'] ?? null;
 
-            // Cek masa pengawasan denda pelayanan rawat inap 45 hari pasca reaktivasi tunggakan
             $todayTs = strtotime(date('Y-m-d'));
             foreach ($riwayatTagihan as $rt) {
                 $stRt  = (string) ($rt['status_pembayaran'] ?? '');
@@ -242,19 +255,100 @@ class DashboardController extends BaseController
 
         $session   = session();
         $userModel = new UserModel();
-        $user      = $userModel->find((int) $session->get('id'));
+        $userId    = (int) $session->get('id');
+        $user      = $userModel->find($userId);
 
         if (!$user) {
             return redirect()->to('/logout');
         }
 
+        $nik = (string) ($user['nik'] ?? '');
         $session->set('foto_profil', (string) ($user['foto_profil'] ?? ''));
-        $state = $this->loadMembershipState((string) $user['nik']);
+
+        $state     = $this->loadMembershipState($nik);
+        $activeTab = strtolower(trim((string) ($this->request->getGet('tab') ?: 'profil')));
+        if (!in_array($activeTab, ['profil', 'password', 'inbox', 'downloads'], true)) {
+            $activeTab = 'profil';
+        }
+
+        // 1. Kotak Masuk (gabung status baca DB + cadangan sesi agar selalu sinkron)
+        $inboxFeed = Services::notification()->getFeedForUser(
+            $userId,
+            strtolower((string) ($user['role'] ?? 'user')),
+            $nik,
+            30
+        );
+
+        $inboxItems      = $inboxFeed['items'] ?? [];
+        $dbReadAt        = trim((string) ($inboxFeed['last_read_at'] ?? ''));
+        $sessionReadAt   = trim((string) ($session->get('inbox_last_read_at_' . $userId) ?? ''));
+        $effectiveReadAt = ($sessionReadAt !== '' && $sessionReadAt > $dbReadAt) ? $sessionReadAt : $dbReadAt;
+        $nowStr          = date('Y-m-d H:i:s');
+        $inboxUnread     = 0;
+
+        foreach ($inboxItems as &$it) {
+            $itemTime = (string) ($it['time'] ?? '');
+            $isRead   = !empty($it['is_read']);
+
+            if (!$isRead && $effectiveReadAt !== '' && $itemTime !== '') {
+                if ($itemTime <= $effectiveReadAt) {
+                    $isRead = true;
+                } elseif ($itemTime > $nowStr && substr($itemTime, 0, 10) <= substr($effectiveReadAt, 0, 10)) {
+                    $isRead = true;
+                }
+            }
+
+            $it['is_read'] = $isRead;
+            if (!$isRead) {
+                $inboxUnread++;
+            }
+        }
+        unset($it);
+
+        // 2. Dokumen Resmi Siap Unduh milik peserta
+        $downloadDocs = [];
+        if (!empty($state['pendaftar'])) {
+            $downloadDocs[] = [
+                'title'    => 'Kartu Indonesia Sehat (KIS) Digital',
+                'subtitle' => 'No. Kartu: ' . (string) ($state['pendaftar']['no_kartu_bpjs'] ?? '-') . ' • Format PNG (Depan & Belakang)',
+                'badge'    => !empty($state['is_aktif']) ? 'Aktif' : 'Terdaftar',
+                'url'      => base_url('dashboard/pendaftaran-jkn'),
+                'action'   => 'Buka & Unduh PNG',
+                'icon'     => 'bi-credit-card-2-front',
+            ];
+        }
+
+        foreach (($state['riwayat_tagihan'] ?? []) as $bill) {
+            if (strtolower((string) ($bill['status_pembayaran'] ?? '')) !== 'lunas') {
+                continue;
+            }
+            $perLbl = (string) ($bill['periode_label'] ?? ($bill['periode_bulan'] ?? '-'));
+            $nom    = number_format((int) ($bill['nominal_iuran'] ?? 0), 0, ',', '.');
+            $tglLns = !empty($bill['tgl_konfirmasi'])
+                ? date('d M Y', strtotime((string) $bill['tgl_konfirmasi']))
+                : (!empty($bill['tgl_bayar']) ? date('d M Y', strtotime((string) $bill['tgl_bayar'])) : '-');
+
+            $downloadDocs[] = [
+                'title'    => 'Bukti Pembayaran Iuran — ' . $perLbl,
+                'subtitle' => 'Rp ' . $nom . ' • Lunas ' . $tglLns . ' • ' . (string) ($bill['kode_iuran'] ?? '-'),
+                'badge'    => 'Lunas',
+                'url'      => base_url('dashboard/iuran'),
+                'action'   => 'Lihat / Cetak',
+                'icon'     => 'bi-receipt',
+            ];
+        }
 
         return view('dashboard/profil', [
-            'title'     => 'Profil Saya - Portal BPJS Kesehatan',
-            'user'      => $user,
-            'pendaftar' => $state['pendaftar'],
+            'title'              => 'Profil Saya - Portal BPJS Kesehatan',
+            'user'               => $user,
+            'pendaftar'          => $state['pendaftar'],
+            'alamat_aktif'       => $state['alamat_aktif'],
+            'is_aktif'           => $state['is_aktif'],
+            'status_kepesertaan' => $state['status_kepesertaan'],
+            'active_tab'         => $activeTab,
+            'inbox_items'        => $inboxItems,
+            'inbox_unread'       => $inboxUnread,
+            'download_docs'      => $downloadDocs,
         ]);
     }
 
@@ -264,17 +358,52 @@ class DashboardController extends BaseController
             return $res;
         }
 
+        $isAjax    = $this->request->isAJAX();
         $session   = session();
         $userModel = new UserModel();
         $userId    = (int) $session->get('id');
         $user      = $userModel->find($userId);
 
         if (!$user) {
+            if ($isAjax) {
+                return $this->jsonFeedback(false, 'Akun tidak ditemukan.', [], 401);
+            }
             return redirect()->to('/logout');
         }
 
-        $uploadDir = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'profil';
+        $uploadDir   = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'profil';
+        $formSection = strtolower(trim((string) ($this->request->getPost('form_section') ?: 'all')));
 
+        // 0. Aksi Tandai Semua Kotak Masuk Dibaca (mendukung AJAX tanpa refresh)
+        if ($formSection === 'mark_inbox_read') {
+            $role = strtolower((string) ($user['role'] ?? 'user'));
+            $nik  = trim((string) ($user['nik'] ?? ''));
+
+            Services::notification()->markAllAsRead($userId, $role, $nik);
+            $session->set('inbox_last_read_at_' . $userId, date('Y-m-d H:i:s'));
+
+            /** @var BaseConnection $db */
+            $db = Database::connect();
+            if ($db->tableExists('notifikasi')) {
+                $upd = $db->table('notifikasi')
+                    ->where('target_role', $role)
+                    ->where('is_read', 0)
+                    ->groupStart()
+                    ->where('target_user', $userId);
+                if ($nik !== '') {
+                    $upd->orWhere('target_nik', $nik);
+                }
+                $upd->groupEnd()->update(['is_read' => 1]);
+            }
+
+            if ($isAjax) {
+                return $this->jsonFeedback(true, 'Semua pesan telah ditandai dibaca.');
+            }
+
+            return redirect()->to('/dashboard/profil?tab=inbox')->with('success', 'Semua pesan telah ditandai dibaca.');
+        }
+
+        // 1. Aksi Hapus Foto Profil (mendukung AJAX tanpa refresh)
         if ($this->request->getPost('action_hapus_foto') === '1') {
             $oldName = basename((string) ($user['foto_profil'] ?? ''));
             if ($oldName !== '') {
@@ -287,36 +416,118 @@ class DashboardController extends BaseController
             $userModel->update($userId, ['foto_profil' => null]);
             $session->set('foto_profil', '');
 
+            if ($isAjax) {
+                $inisial = strtoupper(mb_substr(trim((string) ($user['nama_lengkap'] ?? 'P')) ?: 'P', 0, 1));
+                return $this->jsonFeedback(true, 'Foto profil berhasil dihapus.', [
+                    'has_foto' => false,
+                    'foto_url' => '',
+                    'inisial'  => $inisial,
+                ]);
+            }
+
             return redirect()->to('/dashboard/profil')->with('success', 'Foto profil berhasil dihapus.');
         }
 
+        // 2. Aksi Khusus Ubah Kata Sandi (mendukung AJAX tanpa refresh)
+        if ($formSection === 'password') {
+            $passLama     = (string) $this->request->getPost('password_lama');
+            $passBaru     = (string) $this->request->getPost('password_baru');
+            $konfPassBaru = (string) $this->request->getPost('konfirmasi_password');
+
+            $passErr = '';
+            if ($passLama === '' || !password_verify($passLama, (string) $user['password'])) {
+                $passErr = 'Kata sandi lama tidak sesuai.';
+            } elseif (strlen($passBaru) < 6) {
+                $passErr = 'Kata sandi baru minimal 6 karakter.';
+            } elseif ($passBaru !== $konfPassBaru) {
+                $passErr = 'Konfirmasi kata sandi baru tidak cocok.';
+            } elseif (password_verify($passBaru, (string) $user['password'])) {
+                $passErr = 'Kata sandi baru tidak boleh sama dengan kata sandi lama.';
+            }
+
+            if ($passErr !== '') {
+                if ($isAjax) {
+                    return $this->jsonFeedback(false, $passErr, [], 422);
+                }
+                return redirect()->to('/dashboard/profil?tab=password')->with('error', $passErr);
+            }
+
+            $userModel->update($userId, [
+                'password' => password_hash($passBaru, PASSWORD_DEFAULT),
+            ]);
+
+            try {
+                Services::notification()->notifyPasswordChanged(
+                    $userId,
+                    (string) ($user['nik'] ?? ''),
+                    (string) ($user['nama_lengkap'] ?? 'Peserta'),
+                    (string) ($user['email'] ?? ''),
+                    strtolower((string) ($user['role'] ?? 'user')),
+                    'profil'
+                );
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi profil peserta: ' . $e->getMessage());
+            }
+
+            if ($isAjax) {
+                return $this->jsonFeedback(true, 'Kata sandi baru berhasil dibuat.');
+            }
+
+            return redirect()->to('/dashboard/profil?tab=password')->with('success', 'Kata sandi baru berhasil dibuat.');
+        }
+
+        // 3. Aksi Perbarui Data Profil & Foto (mendukung AJAX tanpa refresh)
         $namaLengkap     = trim((string) $this->request->getPost('nama_lengkap'));
+        $noHpInput       = trim((string) $this->request->getPost('no_hp'));
         $passLama        = (string) $this->request->getPost('password_lama');
         $passBaru        = (string) $this->request->getPost('password_baru');
         $konfPassBaru    = (string) $this->request->getPost('konfirmasi_password');
+        $nameChanged     = ($namaLengkap !== trim((string) ($user['nama_lengkap'] ?? '')));
+        $photoUpdated    = false;
+        $hpUpdated       = false;
         $passwordChanged = false;
 
         if (strlen($namaLengkap) < 3) {
+            if ($isAjax) {
+                return $this->jsonFeedback(false, 'Nama lengkap minimal 3 karakter.', [], 422);
+            }
             return redirect()->to('/dashboard/profil')->with('error', 'Nama lengkap minimal 3 karakter.');
+        }
+
+        if ($noHpInput !== '' && (strlen($noHpInput) < 10 || strlen($noHpInput) > 20)) {
+            if ($isAjax) {
+                return $this->jsonFeedback(false, 'Nomor HP harus antara 10 hingga 20 karakter.', [], 422);
+            }
+            return redirect()->to('/dashboard/profil')->with('error', 'Nomor HP harus antara 10 hingga 20 karakter.');
         }
 
         $updateData = ['nama_lengkap' => $namaLengkap];
 
         if ($passBaru !== '') {
+            $passErr = '';
             if ($passLama === '' || !password_verify($passLama, (string) $user['password'])) {
-                return redirect()->to('/dashboard/profil')->with('error', 'Kata sandi lama tidak sesuai.');
+                $passErr = 'Kata sandi lama tidak sesuai.';
+            } elseif (strlen($passBaru) < 6) {
+                $passErr = 'Kata sandi baru minimal 6 karakter.';
+            } elseif ($passBaru !== $konfPassBaru) {
+                $passErr = 'Konfirmasi kata sandi baru tidak cocok.';
+            } elseif (password_verify($passBaru, (string) $user['password'])) {
+                $passErr = 'Kata sandi baru tidak boleh sama dengan kata sandi lama.';
             }
-            if (strlen($passBaru) < 6) {
-                return redirect()->to('/dashboard/profil')->with('error', 'Kata sandi baru minimal 6 karakter.');
+
+            if ($passErr !== '') {
+                if ($isAjax) {
+                    return $this->jsonFeedback(false, $passErr, [], 422);
+                }
+                return redirect()->to('/dashboard/profil')->with('error', $passErr);
             }
-            if ($passBaru !== $konfPassBaru) {
-                return redirect()->to('/dashboard/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
-            }
+
             $updateData['password'] = password_hash($passBaru, PASSWORD_DEFAULT);
             $passwordChanged        = true;
         }
 
-        $fileFoto = $this->request->getFile('foto_profil');
+        $activeFotoName = basename((string) ($user['foto_profil'] ?? ''));
+        $fileFoto       = $this->request->getFile('foto_profil');
         if ($fileFoto && $fileFoto->getError() !== UPLOAD_ERR_NO_FILE) {
             $imgRules = [
                 'foto_profil' => [
@@ -330,10 +541,17 @@ class DashboardController extends BaseController
             ];
 
             if (!$this->validate($imgRules)) {
-                return redirect()->to('/dashboard/profil')->with('error', implode(' ', $this->validator->getErrors()));
+                $errText = implode(' ', $this->validator->getErrors());
+                if ($isAjax) {
+                    return $this->jsonFeedback(false, $errText, [], 422);
+                }
+                return redirect()->to('/dashboard/profil')->with('error', $errText);
             }
 
             if (!$fileFoto->isValid() || $fileFoto->hasMoved()) {
+                if ($isAjax) {
+                    return $this->jsonFeedback(false, 'Gagal memproses unggahan foto profil.', [], 422);
+                }
                 return redirect()->to('/dashboard/profil')->with('error', 'Gagal memproses unggahan foto profil.');
             }
 
@@ -344,9 +562,8 @@ class DashboardController extends BaseController
             $newFileName = 'usr_' . $userId . '_' . $fileFoto->getRandomName();
             $fileFoto->move($uploadDir, $newFileName);
 
-            $oldName = basename((string) ($user['foto_profil'] ?? ''));
-            if ($oldName !== '' && $oldName !== $newFileName) {
-                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . $oldName;
+            if ($activeFotoName !== '' && $activeFotoName !== $newFileName) {
+                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . $activeFotoName;
                 if (is_file($oldPath)) {
                     @unlink($oldPath);
                 }
@@ -354,6 +571,8 @@ class DashboardController extends BaseController
 
             $updateData['foto_profil'] = $newFileName;
             $session->set('foto_profil', $newFileName);
+            $activeFotoName = $newFileName;
+            $photoUpdated   = true;
         }
 
         $userModel->update($userId, $updateData);
@@ -362,15 +581,19 @@ class DashboardController extends BaseController
         /** @var BaseConnection $db */
         $db = Database::connect();
         if ($db->tableExists('pendaftar') && !empty($user['nik'])) {
+            $pendaftarUpdate = ['nama_pendaftar' => strtolower($namaLengkap)];
+            if ($noHpInput !== '') {
+                $pendaftarUpdate['no_hp'] = $noHpInput;
+                $hpUpdated                = true;
+            }
             $db->table('pendaftar')
                 ->where('nik_pendaftar', (string) $user['nik'])
-                ->update(['nama_pendaftar' => strtolower($namaLengkap)]);
+                ->update($pendaftarUpdate);
         }
 
-        $mailNote = '';
         if ($passwordChanged) {
             try {
-                $sent = Services::notification()->notifyPasswordChanged(
+                Services::notification()->notifyPasswordChanged(
                     $userId,
                     (string) ($user['nik'] ?? ''),
                     $namaLengkap,
@@ -378,15 +601,30 @@ class DashboardController extends BaseController
                     strtolower((string) ($user['role'] ?? 'user')),
                     'profil'
                 );
-                if ($sent) {
-                    $mailNote = ' Email konfirmasi perubahan kata sandi telah dikirim.';
-                }
             } catch (\Throwable $e) {
                 log_message('warning', 'Gagal kirim email ubah sandi profil peserta: ' . $e->getMessage());
             }
         }
 
-        return redirect()->to('/dashboard/profil')->with('success', 'Profil dan foto akun Anda berhasil diperbarui.' . $mailNote);
+        if ($passwordChanged && !$nameChanged && !$photoUpdated && !$hpUpdated) {
+            $msg = 'Kata sandi baru berhasil dibuat.';
+        } elseif ($photoUpdated && !$nameChanged && !$hpUpdated && !$passwordChanged) {
+            $msg = 'Foto profil berhasil diperbarui.';
+        } else {
+            $msg = 'Perubahan profil berhasil disimpan.';
+        }
+
+        if ($isAjax) {
+            $hasFotoNow = $activeFotoName !== '' && is_file($uploadDir . DIRECTORY_SEPARATOR . $activeFotoName);
+            return $this->jsonFeedback(true, $msg, [
+                'nama_lengkap' => $namaLengkap,
+                'has_foto'     => $hasFotoNow,
+                'foto_url'     => $hasFotoNow ? base_url('uploads/profil/' . $activeFotoName) : '',
+                'inisial'      => strtoupper(mb_substr($namaLengkap ?: 'P', 0, 1)),
+            ]);
+        }
+
+        return redirect()->to('/dashboard/profil')->with('success', $msg);
     }
 
     public function pendaftaranJkn()
@@ -593,7 +831,6 @@ class DashboardController extends BaseController
             return redirect()->back()->withInput()->with('error', 'Gagal menyimpan pengajuan pendaftaran: ' . $e->getMessage());
         }
 
-        // Kirim email tanda terima pendaftaran / pengajuan ulang & notifikasi ke petugas cabang
         $fktpRow        = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeFktp)->get()->getRowArray();
         $fktpNama       = ucwords((string) ($fktpRow['nama_faskes'] ?? $kodeFktp));
         $isResubmission = (bool) $session->get('jkn_is_resubmission');
@@ -658,8 +895,6 @@ class DashboardController extends BaseController
 
         return redirect()->to('/dashboard/pendaftaran-jkn')->with('success', 'Silakan perbaiki dan kirim ulang formulir pendaftaran Anda.');
     }
-
-    // ==================== UBAH DATA PESERTA (SESUAI REGULASI MOBILE JKN) ====================
 
     public function ubahData()
     {
@@ -760,7 +995,6 @@ class DashboardController extends BaseController
         $kodeFaskesBaru = trim((string) $this->request->getPost('kode_faskes_tk1'));
         $kodeGigiBaru   = trim((string) $this->request->getPost('kode_faskes_gigi'));
 
-        // Cek apakah peserta berpindah Kabupaten/Kota (pengecualian resmi pindah FKTP < 3 bulan)
         $kabLama    = (string) ($state['alamat_aktif']['kode_kab_kota'] ?? '');
         $kabBaruRow = $db->table('kelurahan kel')
             ->select('kec.kode_kab_kota')
@@ -771,7 +1005,6 @@ class DashboardController extends BaseController
         $kabBaru          = (string) ($kabBaruRow['kode_kab_kota'] ?? '');
         $isPindahDomisili = ($kabLama !== '' && $kabBaru !== '' && $kabLama !== $kabBaru);
 
-        // 1. Validasi Aturan Resmi Ubah Kelas Perawatan
         $kelasRowNew = null;
         if ($kelasBaru !== '' && $kelasBaru !== $kelasLama) {
             if (!empty($state['is_menunggak'])) {
@@ -801,7 +1034,6 @@ class DashboardController extends BaseController
             $kelasRowNew = $db->table('kelas')->where('kelas_rawat', $kelasBaru)->get()->getRowArray();
         }
 
-        // 2. Validasi Aturan Resmi Pindah FKTP Umum (minimal 3 bulan, kecuali pindah Kabupaten/Kota domisili)
         $faskesLama = $db->table('detail_faskes_peserta d')
             ->select('d.id_detail, d.kode_faskes, d.tgl_mulai')
             ->join('faskes f', 'f.kode_faskes = d.kode_faskes', 'inner')
@@ -931,7 +1163,6 @@ class DashboardController extends BaseController
             return redirect()->back()->withInput()->with('error', 'Gagal memperbarui data peserta: ' . $e->getMessage());
         }
 
-        // Susun ringkasan bidang yang benar-benar berubah lalu kirim email konfirmasi arsip
         $changes = [];
         if ($newHp !== $oldHp) {
             $changes['Nomor HP'] = $newHp;
@@ -943,21 +1174,21 @@ class DashboardController extends BaseController
             $changes['Kelas Perawatan'] = 'Kelas ' . strtoupper($kelasLama) . ' → Kelas ' . strtoupper($kelasBaru);
         }
         if ($newCabangApplied !== '' && $newCabangApplied !== $oldCabang) {
-            $cbRow = $db->table('kantor_cabang')->select('nama_cabang')->where('kode_cabang', $newCabangApplied)->get()->getRowArray();
+            $cbRow                    = $db->table('kantor_cabang')->select('nama_cabang')->where('kode_cabang', $newCabangApplied)->get()->getRowArray();
             $changes['Kantor Cabang'] = (string) ($cbRow['nama_cabang'] ?? $newCabangApplied);
         }
         if ($newAlamatJalan !== $oldAlamatJalan || $newRtRw !== $oldRtRw || $kodeKelBaru !== $oldKel) {
             $changes['Alamat Domisili'] = ucwords($newAlamatJalan) . ' RT/RW ' . $newRtRw;
         }
         if ($fktpChanged) {
-            $fkRow = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeFaskesBaru)->get()->getRowArray();
+            $fkRow                = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeFaskesBaru)->get()->getRowArray();
             $changes['FKTP Umum'] = ucwords((string) ($fkRow['nama_faskes'] ?? $kodeFaskesBaru));
         }
         if ($gigiChanged) {
             if ($kodeGigiBaru === '') {
                 $changes['Faskes Dokter Gigi'] = 'Tidak Dipilih / Dihapus';
             } else {
-                $ggRow = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeGigiBaru)->get()->getRowArray();
+                $ggRow                         = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeGigiBaru)->get()->getRowArray();
                 $changes['Faskes Dokter Gigi'] = ucwords((string) ($ggRow['nama_faskes'] ?? $kodeGigiBaru));
             }
         }
@@ -972,8 +1203,6 @@ class DashboardController extends BaseController
 
         return redirect()->to('/dashboard/ubah-data')->with('success', 'Perubahan data kepesertaan JKN berhasil disimpan dan disinkronkan ke Kartu KIS!');
     }
-
-    // ==================== SKRINING RIWAYAT KESEHATAN ====================
 
     public function skrining()
     {
@@ -1066,8 +1295,6 @@ class DashboardController extends BaseController
 
         return redirect()->to('/dashboard/skrining')->with('success', 'Skrining Riwayat Kesehatan berhasil disimpan! Hasil analisis risiko Anda telah keluar.');
     }
-
-    // ==================== ANTREAN ONLINE FKTP ====================
 
     public function antrean()
     {
@@ -1201,7 +1428,6 @@ class DashboardController extends BaseController
             'created_at'     => date('Y-m-d H:i:s'),
         ]);
 
-        // Kirim bukti tiket antrean ke email peserta
         try {
             Services::notification()->notifyAntreanTicket(
                 $nik,
@@ -1228,21 +1454,27 @@ class DashboardController extends BaseController
         }
 
         /** @var BaseConnection $db */
-        $db  = Database::connect();
-        $nik = (string) session()->get('nik');
+        $db    = Database::connect();
+        $nik   = (string) session()->get('nik');
+        $idInt = (int) $id;
 
         if ($db->tableExists('antrean_fktp')) {
             $db->table('antrean_fktp')
-                ->where('id', (int) $id)
+                ->where('id', $idInt)
                 ->where('nik_peserta', $nik)
                 ->where('status_antrean', 'Menunggu')
                 ->update(['status_antrean' => 'Dibatalkan']);
         }
 
+        if ($this->request->isAJAX()) {
+            return $this->jsonFeedback(true, 'Antrean layanan berhasil dibatalkan.', [
+                'id'     => $idInt,
+                'status' => 'Dibatalkan',
+            ]);
+        }
+
         return redirect()->to('/dashboard/antrean')->with('success', 'Antrean layanan berhasil dibatalkan.');
     }
-
-    // ==================== RIWAYAT, IURAN, LACAK KARTU & PROGRAM REHAB ====================
 
     protected function renderRiwayatPage(string $activeTab)
     {

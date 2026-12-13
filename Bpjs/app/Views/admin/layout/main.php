@@ -1,6 +1,9 @@
 <?php
-$seg2      = strtolower((string) current_url(true)->getSegment(2));
-$adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
+$seg2       = strtolower((string) current_url(true)->getSegment(2));
+$adminNama  = (string) (session()->get('nama_lengkap') ?? 'Administrator');
+$adminFoto  = basename((string) (session()->get('foto_profil') ?? ''));
+$hasAdmFoto = $adminFoto !== '' && is_file(FCPATH . 'uploads/profil/' . $adminFoto);
+$admFotoUrl = $hasAdmFoto ? base_url('uploads/profil/' . $adminFoto) : '';
 ?>
 <!doctype html>
 <html lang="id">
@@ -115,6 +118,15 @@ $adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
             border-radius: 14px;
             margin-bottom: 18px;
             background: #f8fafc;
+            text-decoration: none;
+            color: inherit;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .profile:hover,
+        .profile.active {
+            border-color: #93c5fd;
+            background: var(--primary-soft);
+            color: inherit;
         }
 
         .avatar-initial {
@@ -127,6 +139,12 @@ $adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
             background: #dbeafe;
             color: #1d4ed8;
             font-weight: 800;
+            overflow: hidden;
+        }
+        .avatar-initial img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
         }
 
         .profile-name { font-size: 13px; font-weight: 700; line-height: 1.35; }
@@ -291,13 +309,20 @@ $adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
             <img src="<?= base_url('assets/images/BPJSL.png') ?>" alt="Logo BPJS Kesehatan" class="brand-logo-img">
         </a>
 
-        <div class="profile">
-            <div class="avatar-initial" aria-hidden="true"><?= esc(strtoupper(substr($adminNama, 0, 1))) ?></div>
-            <div class="overflow-hidden">
+        <a href="<?= base_url('admin/profil') ?>" class="profile <?= $seg2 === 'profil' ? 'active' : '' ?>" title="Buka Profil & Keamanan Akun Administrator">
+            <div class="avatar-initial" aria-hidden="true">
+                <?php if ($hasAdmFoto): ?>
+                    <img src="<?= esc($admFotoUrl) ?>" alt="Foto Administrator">
+                <?php else: ?>
+                    <?= esc(strtoupper(substr($adminNama, 0, 1))) ?>
+                <?php endif; ?>
+            </div>
+            <div class="overflow-hidden flex-grow-1">
                 <div class="profile-name text-truncate"><?= esc($adminNama) ?></div>
                 <div class="online"><i class="ti ti-circle-filled" aria-hidden="true"></i> Online</div>
             </div>
-        </div>
+            <i class="ti ti-chevron-right text-muted" style="font-size: 14px;" aria-hidden="true"></i>
+        </a>
 
         <nav aria-label="Menu Utama Administrator">
             <div class="side-label">Monitoring &amp; Operasional</div>
@@ -316,6 +341,7 @@ $adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
         </nav>
 
         <div class="side-footer">
+            <a class="side-link <?= $seg2 === 'profil' ? 'active' : '' ?>" <?= $seg2 === 'profil' ? 'aria-current="page"' : '' ?> href="<?= base_url('admin/profil') ?>"><i class="ti ti-user-cog" aria-hidden="true"></i> Profil Administrator</a>
             <a class="side-link <?= $seg2 === 'roles' ? 'active' : '' ?>" <?= $seg2 === 'roles' ? 'aria-current="page"' : '' ?> href="<?= base_url('admin/roles') ?>"><i class="ti ti-shield-lock" aria-hidden="true"></i> Petugas, Cabang &amp; CRUD</a>
             <a class="side-link" href="<?= base_url('petugas/dashboard') ?>"><i class="ti ti-briefcase" aria-hidden="true"></i> Workspace Petugas</a>
             <a class="side-link" href="<?= base_url('/') ?>" target="_blank" rel="noopener noreferrer"><i class="ti ti-world" aria-hidden="true"></i> Lihat Halaman Home</a>

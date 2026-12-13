@@ -1,14 +1,14 @@
 <?php
-$session       = session();
-$isLoggedIn    = $session->get('isLoggedIn') === true && (int) $session->get('id') > 0;
-$navRole       = strtolower(trim((string) ($session->get('role') ?? 'user')));
-$navNamaRaw    = trim((string) ($session->get('nama_lengkap') ?? 'Pengguna'));
+$session      = session();
+$isLoggedIn   = $session->get('isLoggedIn') === true && (int) $session->get('id') > 0;
+$navRole      = strtolower(trim((string) ($session->get('role') ?? 'user')));
+$navNamaRaw   = trim((string) ($session->get('nama_lengkap') ?? 'Pengguna'));
 $navNamaTampil = $navNamaRaw !== '' ? $navNamaRaw : 'Pengguna';
-$navFotoFile   = basename((string) ($session->get('foto_profil') ?? ''));
-$navHasFoto    = $navFotoFile !== '' && is_file(FCPATH . 'uploads/profil/' . $navFotoFile);
-$navFotoUrl    = $navHasFoto ? base_url('uploads/profil/' . $navFotoFile) : '';
-$navUserInit   = strtoupper(mb_substr($navNamaTampil, 0, 1));
-$currentPath   = trim((string) uri_string(), '/');
+$navFotoFile  = basename((string) ($session->get('foto_profil') ?? ''));
+$navHasFoto   = $navFotoFile !== '' && is_file(FCPATH . 'uploads/profil/' . $navFotoFile);
+$navFotoUrl   = $navHasFoto ? base_url('uploads/profil/' . $navFotoFile) : '';
+$navUserInit  = strtoupper(mb_substr($navNamaTampil, 0, 1));
+$currentPath  = trim((string) uri_string(), '/');
 
 $dashUrl = base_url('dashboard');
 if ($navRole === 'admin') {
@@ -17,27 +17,19 @@ if ($navRole === 'admin') {
     $dashUrl = base_url('petugas/dashboard');
 }
 
-$lightHeroPrefixes = [
-    'jaminan-kesehatan',
-    'program',
-    'layanan/alamat-bpjs',
-    'layanan/autodebit',
-    'layanan/program-rehab',
-    'layanan/program-pesiar',
-    'informasi-publik',
-    'tautan',
-    'berita/jamkesnews',
-    'berita/video-foto',
-];
-$isLightHero = false;
-foreach ($lightHeroPrefixes as $prefix) {
-    if ($currentPath === $prefix || str_starts_with($currentPath, $prefix . '/')) {
-        $isLightHero = true;
-        break;
-    }
-}
+$isJaminanActive = str_starts_with($currentPath, 'jaminan-kesehatan') || str_starts_with($currentPath, 'program');
+$isLayananActive = str_starts_with($currentPath, 'faskes') || str_starts_with($currentPath, 'pengaduan') || str_starts_with($currentPath, 'layanan');
+$isInfoActive    = str_starts_with($currentPath, 'informasi') || $currentPath === 'kebijakan-privasi';
+$isBeritaActive  = str_starts_with($currentPath, 'berita') || str_starts_with($currentPath, 'news-detail');
+$isSolidHeader   = ($currentPath === 'dashboard/profil');
+$isLightHero     = $isJaminanActive || $isSolidHeader;
+
+$isPesertaPage  = ($currentPath === 'jaminan-kesehatan/peserta' || $currentPath === 'program/jkn-kis');
+$isManfaatPage  = ($currentPath === 'jaminan-kesehatan/manfaat' || $currentPath === 'program/manfaat');
+$isIuranPage    = ($currentPath === 'jaminan-kesehatan/iuran' || $currentPath === 'program/iuran');
+$isProsedurPage = ($currentPath === 'jaminan-kesehatan/prosedur-pendaftaran');
 ?>
-<nav class="navbar navbar-expand-lg navbar-transparent sticky-top pt-3 pb-2 <?= $isLightHero ? 'light-hero-nav' : '' ?>" aria-label="Navigasi Utama Portal BPJS Kesehatan">
+<nav class="navbar navbar-expand-lg navbar-transparent sticky-top pt-3 pb-2 <?= $isLightHero ? 'light-hero-nav' : '' ?> <?= $isSolidHeader ? 'solid-top-nav' : '' ?>" aria-label="Navigasi Utama Portal BPJS Kesehatan">
     <div class="container-fluid px-4 pe-lg-5">
 
         <!-- Logo BPJS Kesehatan -->
@@ -52,72 +44,58 @@ foreach ($lightHeroPrefixes as $prefix) {
         </button>
 
         <div class="collapse navbar-collapse" id="navbarNav">
-            <!-- Menu Navigasi Sejajar (100% Sesuai Portal Resmi bpjs-kesehatan.go.id) -->
+            <!-- Menu Navigasi Sejajar -->
             <ul class="navbar-nav align-items-lg-center mx-auto mb-2 mb-lg-0 fw-medium nav-aligned-list" style="font-size: 0.85rem;">
                 <li class="nav-item">
-                    <a class="nav-link" href="<?= base_url('tentang-kami') ?>" data-lang-id="Tentang Kami" data-lang-en="About Us">Tentang Kami</a>
+                    <a class="nav-link <?= $currentPath === 'tentang-kami' ? 'active' : '' ?>" href="<?= base_url('tentang-kami') ?>" data-lang-id="Tentang Kami" data-lang-en="About Us">Tentang Kami</a>
                 </li>
 
-                <!-- 1. Jaminan Kesehatan -->
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Jaminan Kesehatan" data-lang-en="Health Security">Jaminan Kesehatan</a>
+                    <a class="nav-link dropdown-toggle <?= $isJaminanActive ? 'active' : '' ?>" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Jaminan Kesehatan" data-lang-en="Health Security">Jaminan Kesehatan</a>
                     <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3">
-                        <li><a class="dropdown-item py-2 <?= ($currentPath === 'jaminan-kesehatan/peserta' || $currentPath === 'program/jkn-kis') ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/peserta') ?>" data-lang-id="Peserta" data-lang-en="Participants">Peserta</a></li>
-                        <li><a class="dropdown-item py-2 <?= ($currentPath === 'jaminan-kesehatan/manfaat' || $currentPath === 'program/manfaat') ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/manfaat') ?>" data-lang-id="Manfaat" data-lang-en="Benefits">Manfaat</a></li>
-                        <li><a class="dropdown-item py-2 <?= ($currentPath === 'jaminan-kesehatan/iuran' || $currentPath === 'program/iuran') ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/iuran') ?>" data-lang-id="Iuran" data-lang-en="Contributions">Iuran</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'jaminan-kesehatan/prosedur-pendaftaran' ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/prosedur-pendaftaran') ?>" data-lang-id="Prosedur Pendaftaran" data-lang-en="Registration Procedure">Prosedur Pendaftaran</a></li>
+                        <li><a class="dropdown-item py-2 <?= $isPesertaPage ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/peserta') ?>" data-lang-id="Peserta" data-lang-en="Participants">Peserta</a></li>
+                        <li><a class="dropdown-item py-2 <?= $isManfaatPage ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/manfaat') ?>" data-lang-id="Manfaat" data-lang-en="Benefits">Manfaat</a></li>
+                        <li><a class="dropdown-item py-2 <?= $isIuranPage ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/iuran') ?>" data-lang-id="Iuran" data-lang-en="Contributions">Iuran</a></li>
+                        <li><a class="dropdown-item py-2 <?= $isProsedurPage ? 'active' : '' ?>" href="<?= base_url('jaminan-kesehatan/prosedur-pendaftaran') ?>" data-lang-id="Prosedur Pendaftaran" data-lang-en="Registration Procedure">Prosedur Pendaftaran</a></li>
                     </ul>
                 </li>
 
-                <!-- 2. Layanan -->
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Layanan" data-lang-en="Services">Layanan</a>
+                    <a class="nav-link dropdown-toggle <?= $isLayananActive ? 'active' : '' ?>" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Layanan" data-lang-en="Services">Layanan</a>
                     <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3">
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'layanan/alamat-bpjs' ? 'active' : '' ?>" href="<?= base_url('layanan/alamat-bpjs') ?>">Alamat BPJS Kesehatan</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'layanan/autodebit' ? 'active' : '' ?>" href="<?= base_url('layanan/autodebit') ?>">Layanan Autodebit</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'layanan/program-rehab' ? 'active' : '' ?>" href="<?= base_url('layanan/program-rehab') ?>">Program Rehab</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'layanan/program-pesiar' ? 'active' : '' ?>" href="<?= base_url('layanan/program-pesiar') ?>">Program Pesiar</a></li>
+                        <li><a class="dropdown-item py-2" href="<?= base_url('dashboard/pendaftaran-jkn') ?>" data-lang-id="Pendaftaran Peserta JKN" data-lang-en="JKN Participant Registration">Pendaftaran Peserta JKN</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'faskes' ? 'active' : '' ?>" href="<?= base_url('faskes') ?>" data-lang-id="Pencarian Faskes" data-lang-en="Facility Search">Pencarian Faskes</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'pengaduan' ? 'active' : '' ?>" href="<?= base_url('pengaduan') ?>" data-lang-id="Pengaduan Peserta" data-lang-en="Participant Complaints">Pengaduan Peserta</a></li>
                     </ul>
                 </li>
 
-                <!-- 3. Informasi Publik -->
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Informasi Publik" data-lang-en="Public Information">Informasi Publik</a>
+                    <a class="nav-link dropdown-toggle <?= $isInfoActive ? 'active' : '' ?>" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Informasi Publik" data-lang-en="Public Information">Informasi Publik</a>
                     <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3">
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi-publik/berkala' ? 'active' : '' ?>" href="<?= base_url('informasi-publik/berkala') ?>">Diumumkan Secara Berkala</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi-publik/setiap-saat' ? 'active' : '' ?>" href="<?= base_url('informasi-publik/setiap-saat') ?>">Tersedia Setiap Saat</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi-publik/serta-merta' ? 'active' : '' ?>" href="<?= base_url('informasi-publik/serta-merta') ?>">Diumumkan Serta Merta</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi-publik/dikecualikan' ? 'active' : '' ?>" href="<?= base_url('informasi-publik/dikecualikan') ?>">Yang Dikecualikan</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi-publik/good-governance' ? 'active' : '' ?>" href="<?= base_url('informasi-publik/good-governance') ?>">Good Governance</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi/regulasi' ? 'active' : '' ?>" href="<?= base_url('informasi/regulasi') ?>" data-lang-id="Regulasi" data-lang-en="Regulations">Regulasi</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'informasi/faq' ? 'active' : '' ?>" href="<?= base_url('informasi/faq') ?>" data-lang-id="FAQ (Tanya Jawab)" data-lang-en="FAQ">FAQ (Tanya Jawab)</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'kebijakan-privasi' ? 'active' : '' ?>" href="<?= base_url('kebijakan-privasi') ?>" data-lang-id="Kebijakan Privasi" data-lang-en="Privacy Policy">Kebijakan Privasi</a></li>
                     </ul>
                 </li>
 
-                <!-- 4. Berita -->
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Berita" data-lang-en="News">Berita</a>
+                    <a class="nav-link dropdown-toggle <?= $isBeritaActive ? 'active' : '' ?>" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Berita" data-lang-en="News">Berita</a>
                     <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3">
-                        <li><a class="dropdown-item py-2 <?= ($currentPath === 'berita/jamkesnews' || $currentPath === 'berita') ? 'active' : '' ?>" href="<?= base_url('berita/jamkesnews') ?>">Jamkesnews</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'berita/video-foto' ? 'active' : '' ?>" href="<?= base_url('berita/video-foto') ?>">Video dan Foto</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'berita' ? 'active' : '' ?>" href="<?= base_url('berita') ?>" data-lang-id="Berita Terkini" data-lang-en="Latest News">Berita Terkini</a></li>
+                        <li><a class="dropdown-item py-2 <?= $currentPath === 'berita/pengumuman' ? 'active' : '' ?>" href="<?= base_url('berita/pengumuman') ?>" data-lang-id="Pengumuman Resmi" data-lang-en="Official Announcements">Pengumuman Resmi</a></li>
                     </ul>
                 </li>
 
-                <!-- 5. Tautan -->
                 <li class="nav-item dropdown">
                     <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" data-lang-id="Tautan" data-lang-en="Links">Tautan</a>
-                    <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3" style="min-width: 245px;">
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/e-ppid' ? 'active' : '' ?>" href="<?= base_url('tautan/e-ppid') ?>">e-PPID</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/e-lhkpn' ? 'active' : '' ?>" href="<?= base_url('tautan/e-lhkpn') ?>">e-LHKPN</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/e-dabu' ? 'active' : '' ?>" href="<?= base_url('tautan/e-dabu') ?>">e-DABU</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'faskes' ? 'active' : '' ?>" href="<?= base_url('faskes') ?>">Layanan Fasilitas Kesehatan</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/pendaftaran-faskes' ? 'active' : '' ?>" href="<?= base_url('tautan/pendaftaran-faskes') ?>">Layanan Pendaftaran Faskes</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/monitor-faskes' ? 'active' : '' ?>" href="<?= base_url('tautan/monitor-faskes') ?>">Layanan Monitor Pendaftaran Faskes</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/manual-mobile-jkn' ? 'active' : '' ?>" href="<?= base_url('tautan/manual-mobile-jkn') ?>">User Manual Mobile JKN</a></li>
-                        <li><a class="dropdown-item py-2 <?= $currentPath === 'tautan/skrining-kesehatan-mental' ? 'active' : '' ?>" href="<?= base_url('tautan/skrining-kesehatan-mental') ?>">Skrining Kesehatan Mental</a></li>
+                    <ul class="dropdown-menu bpjs-dropdown-menu border-0 py-2 rounded-3">
+                        <li><a class="dropdown-item py-2" href="https://www.kemkes.go.id" target="_blank" rel="noopener noreferrer">Kemenkes RI</a></li>
+                        <li><a class="dropdown-item py-2" href="https://www.bpjs-kesehatan.go.id" target="_blank" rel="noopener noreferrer">BPJS Kesehatan RI</a></li>
                     </ul>
                 </li>
 
                 <li class="nav-item">
-                    <a class="nav-link" href="<?= base_url('pengaduan') ?>" data-lang-id="Kontak" data-lang-en="Contact">Kontak</a>
+                    <a class="nav-link <?= $currentPath === 'pengaduan' ? 'active' : '' ?>" href="<?= base_url('pengaduan') ?>" data-lang-id="Kontak" data-lang-en="Contact">Kontak</a>
                 </li>
             </ul>
 
@@ -190,6 +168,7 @@ foreach ($lightHeroPrefixes as $prefix) {
 </nav>
 
 <style>
+/* 1. Sejajarkan seluruh item navbar */
 .nav-aligned-list .nav-item {
     position: relative;
     margin: 0;
@@ -210,7 +189,7 @@ foreach ($lightHeroPrefixes as $prefix) {
     vertical-align: middle;
 }
 
-/* Mode default (Hero Gelap) */
+/* 2. Mode default (Hero Gelap, belum di-scroll) */
 .navbar-transparent:not(.scrolled):not(.light-hero-nav) .nav-link,
 .navbar-transparent:not(.scrolled):not(.light-hero-nav) .nav-lang-link,
 .navbar-transparent:not(.scrolled):not(.light-hero-nav) .navbar-toggler {
@@ -231,7 +210,12 @@ foreach ($lightHeroPrefixes as $prefix) {
     box-shadow: none !important;
 }
 
-/* Mode Hero Terang */
+/* 3. Mode Hero Terang & Halaman Profil (belum di-scroll) */
+.navbar-transparent.solid-top-nav:not(.scrolled) {
+    background: #ffffff !important;
+    border-bottom: 1px solid #e2e8f0;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+}
 .navbar-transparent.light-hero-nav:not(.scrolled) .nav-link,
 .navbar-transparent.light-hero-nav:not(.scrolled) .nav-lang-link,
 .navbar-transparent.light-hero-nav:not(.scrolled) .navbar-toggler {
@@ -252,7 +236,7 @@ foreach ($lightHeroPrefixes as $prefix) {
     text-shadow: none;
 }
 
-/* Mode Scrolled */
+/* 4. Mode Scrolled (Putih Blur) */
 .navbar-transparent.scrolled {
     background: rgba(255, 255, 255, 0.96) !important;
     backdrop-filter: blur(10px);
@@ -280,7 +264,7 @@ foreach ($lightHeroPrefixes as $prefix) {
     box-shadow: none !important;
 }
 
-/* Dropdown menu putih bersih */
+/* 5. Dropdown menu bersih dengan sorotan biru tua halus */
 ul.bpjs-dropdown-menu {
     background: #ffffff !important;
     border: 1px solid #e2e8f0 !important;
@@ -288,6 +272,7 @@ ul.bpjs-dropdown-menu {
     box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12) !important;
     padding: 0.45rem 0 !important;
 }
+
 ul.bpjs-dropdown-menu .dropdown-item {
     color: #1e293b !important;
     background: transparent !important;
@@ -297,6 +282,7 @@ ul.bpjs-dropdown-menu .dropdown-item {
     text-shadow: none !important;
     transition: background-color 0.16s ease, color 0.16s ease;
 }
+
 ul.bpjs-dropdown-menu .dropdown-item:hover,
 ul.bpjs-dropdown-menu .dropdown-item:focus,
 ul.bpjs-dropdown-menu .dropdown-item.active {

@@ -6,6 +6,7 @@ use App\Models\SettingModel;
 use App\Models\UserModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
+use Config\Services;
 
 class Admin extends BaseController
 {
@@ -52,8 +53,7 @@ class Admin extends BaseController
         $activeCabang   = $selectedCabang !== 'SEMUA' ? $cabangMap[$selectedCabang] : null;
         $isNasional     = ($selectedCabang === 'SEMUA');
 
-        // Kumpulkan data pendaftar & user untuk statistik lintas cabang
-        $allUsers = $db->table('users')->orderBy('id', 'DESC')->get()->getResultArray();
+        $allUsers  = $db->table('users')->orderBy('id', 'DESC')->get()->getResultArray();
         $userByNik = [];
         foreach ($allUsers as $u) {
             $uNik = trim((string) ($u['nik'] ?? ''));
@@ -74,7 +74,6 @@ class Admin extends BaseController
             }
         }
 
-        // Rekap per Kantor Cabang
         $cabangRekap = [];
         foreach ($cabangList as $cb) {
             $kode     = strtoupper(trim((string) ($cb['kode_cabang'] ?? '')));
@@ -115,7 +114,6 @@ class Admin extends BaseController
             ];
         }
 
-        // Hitung 4 KPI utama sesuai cakupan (Nasional vs Fokus Cabang)
         if ($isNasional) {
             $totalUsers   = count($allUsers);
             $totalPeserta = count(array_filter($allUsers, static fn (array $u): bool => strtolower((string) ($u['role'] ?? '')) === 'user' && (int) ($u['is_jkn_registered'] ?? 0) === 1));
@@ -153,7 +151,6 @@ class Admin extends BaseController
             $recentUsers = array_slice($scopedUsers, 0, 6);
         }
 
-        // Log Petugas Hari Ini & 6 Log Terbaru
         $todayYmd   = date('Y-m-d');
         $logHariIni = 0;
         $recentLogs = [];
@@ -174,7 +171,6 @@ class Admin extends BaseController
             $recentLogs = $recentLogBuilder->orderBy('id', 'DESC')->limit(6)->get()->getResultArray();
         }
 
-        // Grafik 7 Hari Terakhir
         $chartData       = [];
         $chartCategories = [];
         for ($i = 6; $i >= 0; $i--) {
@@ -227,6 +223,173 @@ class Admin extends BaseController
             'chart_data'        => json_encode($chartData),
             'chart_categories'  => json_encode($chartCategories),
         ]);
+    }
+
+    public function profil()
+    {
+        if ($res = $this->checkAdmin()) {
+            return $res;
+        }
+
+        $session   = session();
+        $userId    = (int) $session->get('id');
+        $userModel = new UserModel();
+        $adminUser = $userModel->find($userId);
+
+        if (!$adminUser) {
+            return redirect()->to('/logout');
+        }
+
+        $session->set('foto_profil', (string) ($adminUser['foto_profil'] ?? ''));
+
+        /** @var BaseConnection $db */
+        $db            = Database::connect();
+        $hasAuditTable = $db->tableExists('audit_logs');
+        $myAudits      = [];
+
+        if ($hasAuditTable) {
+            $builder = $db->table('audit_logs');
+            if ($db->fieldExists('actor_id', 'audit_logs')) {
+                $builder->where('actor_id', $userId);
+            }
+            $myAudits = $builder->orderBy('id', 'DESC')->limit(15)->get()->getResultArray();
+        }
+
+        return view('admin/profil', [
+            'title'           => 'Profil Administrator',
+            'admin_user'      => $adminUser,
+            'has_audit_table' => $hasAuditTable,
+            'my_audits'       => $myAudits,
+        ]);
+    }
+
+    public function updateProfil()
+    {
+        if ($res = $this->checkAdmin()) {
+            return $res;
+        }
+
+        $session   = session();
+        $userId    = (int) $session->get('id');
+        $userModel = new UserModel();
+        $existing  = $userModel->find($userId);
+
+        if (!$existing) {
+            return redirect()->to('/logout');
+        }
+
+        $dir         = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'profil';
+        $formSection = strtolower(trim((string) ($this->request->getPost('form_section') ?: 'all')));
+
+        // 1. Aksi Hapus Foto Profil
+        if ($this->request->getPost('action_hapus_foto') === '1') {
+            $oldFoto = basename((string) ($existing['foto_profil'] ?? ''));
+            if ($oldFoto !== '' && is_file($dir . DIRECTORY_SEPARATOR . $oldFoto)) {
+                @unlink($dir . DIRECTORY_SEPARATOR . $oldFoto);
+            }
+
+            $userModel->update($userId, ['foto_profil' => null]);
+            $session->set('foto_profil', '');
+            $this->recordAdminAudit('UPDATE_PROFIL_ADMIN', 'users', $userId, 'Menghapus foto profil Administrator.');
+
+            return redirect()->to('/admin/profil')->with('success', 'Foto profil berhasil dihapus.');
+        }
+
+        // 2. Aksi Khusus Ubah Kata Sandi
+        if ($formSection === 'password') {
+            $oldPass  = (string) $this->request->getPost('password_lama');
+            $newPass  = (string) $this->request->getPost('password_baru');
+            $confPass = (string) $this->request->getPost('konfirmasi_password');
+
+            if ($oldPass === '' || !password_verify($oldPass, (string) ($existing['password'] ?? ''))) {
+                return redirect()->to('/admin/profil')->with('error', 'Kata sandi lama tidak sesuai.');
+            }
+            if (strlen($newPass) < 6) {
+                return redirect()->to('/admin/profil')->with('error', 'Kata sandi baru minimal 6 karakter.');
+            }
+            if ($newPass !== $confPass) {
+                return redirect()->to('/admin/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
+            }
+            if (password_verify($newPass, (string) ($existing['password'] ?? ''))) {
+                return redirect()->to('/admin/profil')->with('error', 'Kata sandi baru tidak boleh sama dengan kata sandi lama.');
+            }
+
+            $userModel->update($userId, [
+                'password' => password_hash($newPass, PASSWORD_DEFAULT),
+            ]);
+
+            $this->recordAdminAudit('UPDATE_PASSWORD_ADMIN', 'users', $userId, 'Memperbarui kata sandi akun Administrator.');
+
+            try {
+                Services::notification()->notifyPasswordChanged(
+                    $userId,
+                    (string) ($existing['nik'] ?? ''),
+                    (string) ($existing['nama_lengkap'] ?? 'Administrator'),
+                    (string) ($existing['email'] ?? ''),
+                    'admin',
+                    'profil'
+                );
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi profil admin: ' . $e->getMessage());
+            }
+
+            return redirect()->to('/admin/profil')->with('success', 'Kata sandi baru berhasil dibuat.');
+        }
+
+        // 3. Aksi Perbarui Data Profil & Foto
+        $rules = [
+            'nama_lengkap' => 'required|min_length[3]|max_length[120]',
+            'email'        => "required|valid_email|is_unique[users.email,id,{$userId}]",
+        ];
+
+        if (!$this->validate($rules)) {
+            return redirect()->to('/admin/profil')->with('error', implode(' ', $this->validator->getErrors()));
+        }
+
+        $updateData = [
+            'nama_lengkap' => trim((string) $this->request->getPost('nama_lengkap')),
+            'email'        => strtolower(trim((string) $this->request->getPost('email'))),
+        ];
+
+        $fotoFile = $this->request->getFile('foto_profil');
+        if ($fotoFile && $fotoFile->getError() !== UPLOAD_ERR_NO_FILE) {
+            $fotoRules = [
+                'foto_profil' => 'uploaded[foto_profil]|is_image[foto_profil]|mime_in[foto_profil,image/jpg,image/jpeg,image/png,image/webp]|max_size[foto_profil,2048]',
+            ];
+            if (!$this->validate($fotoRules)) {
+                return redirect()->to('/admin/profil')->with('error', 'Foto profil harus berupa JPG/PNG/WEBP maksimal 2 MB.');
+            }
+            if ($fotoFile->isValid() && !$fotoFile->hasMoved()) {
+                if (!is_dir($dir)) {
+                    mkdir($dir, 0755, true);
+                }
+                $newName = 'adm_' . $userId . '_' . $fotoFile->getRandomName();
+                $fotoFile->move($dir, $newName);
+
+                $oldFoto = basename((string) ($existing['foto_profil'] ?? ''));
+                if ($oldFoto !== '' && $oldFoto !== $newName && is_file($dir . DIRECTORY_SEPARATOR . $oldFoto)) {
+                    @unlink($dir . DIRECTORY_SEPARATOR . $oldFoto);
+                }
+                $updateData['foto_profil'] = $newName;
+            }
+        }
+
+        $userModel->update($userId, $updateData);
+
+        $session->set([
+            'nama_lengkap' => $updateData['nama_lengkap'],
+            'email'        => $updateData['email'],
+            'foto_profil'  => $updateData['foto_profil'] ?? ($existing['foto_profil'] ?? ''),
+        ]);
+
+        $this->recordAdminAudit(
+            'UPDATE_PROFIL_ADMIN',
+            'users',
+            $userId,
+            'Memperbarui profil Administrator (' . $updateData['nama_lengkap'] . ' / ' . $updateData['email'] . ')'
+        );
+
+        return redirect()->to('/admin/profil')->with('success', 'Profil Administrator berhasil diperbarui.');
     }
 
     public function statistik()

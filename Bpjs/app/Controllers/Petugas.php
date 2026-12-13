@@ -244,8 +244,10 @@ class Petugas extends BaseController
         $logInfo = $service->getRecentLogsForOfficer((int) ($officer['id'] ?? 0), 30);
 
         return view('petugas/profil', array_merge($viewData, [
+            'petugas_user'  => $officer,
             'has_log_table' => $logInfo['has_log_table'],
             'logs'          => $logInfo['logs'],
+            'my_logs'       => $logInfo['logs'],
         ]));
     }
 
@@ -261,41 +263,122 @@ class Petugas extends BaseController
             return redirect()->to('/login')->with('error', 'Sesi tidak valid.');
         }
 
-        $rules = [
-            'nama_lengkap' => 'required|min_length[3]|max_length[120]',
-            'email'        => "required|valid_email|is_unique[users.email,id,{$userId}]",
-        ];
-
-        $oldPass         = (string) $this->request->getPost('password_lama');
-        $newPass         = trim((string) $this->request->getPost('password'));
-        $confPass        = (string) $this->request->getPost('konfirmasi_password');
-        $passwordChanged = false;
-
-        if ($newPass !== '') {
-            $rules['password'] = 'min_length[6]';
-        }
-
-        if (!$this->validate($rules)) {
-            return redirect()->to('/petugas/profil')->with('error', implode(' ', $this->validator->getErrors()));
-        }
-
         $userModel = new UserModel();
         $existing  = $userModel->find($userId);
         if (!$existing) {
             return redirect()->to('/petugas/profil')->with('error', 'Akun petugas tidak ditemukan.');
         }
 
+        $dir         = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'profil';
+        $formSection = strtolower(trim((string) ($this->request->getPost('form_section') ?: 'all')));
+
+        // 1. Aksi Hapus Foto Profil
+        if ($this->request->getPost('action_hapus_foto') === '1') {
+            $oldFoto = basename((string) ($existing['foto_profil'] ?? ''));
+            if ($oldFoto !== '' && is_file($dir . DIRECTORY_SEPARATOR . $oldFoto)) {
+                @unlink($dir . DIRECTORY_SEPARATOR . $oldFoto);
+            }
+
+            $userModel->update($userId, ['foto_profil' => null]);
+            $session->set('foto_profil', '');
+
+            Services::petugasOperational()->recordActivity(
+                'Hapus Foto Profil',
+                'Menghapus foto profil akun petugas.',
+                (string) $this->request->getIPAddress()
+            );
+
+            return redirect()->to('/petugas/profil')->with('success', 'Foto profil berhasil dihapus.');
+        }
+
+        // 2. Aksi Khusus Ubah Kata Sandi
+        if ($formSection === 'password') {
+            $oldPass  = (string) $this->request->getPost('password_lama');
+            $newPass  = (string) ($this->request->getPost('password_baru') ?? $this->request->getPost('password') ?? '');
+            $confPass = (string) $this->request->getPost('konfirmasi_password');
+
+            if ($oldPass === '' || !password_verify($oldPass, (string) ($existing['password'] ?? ''))) {
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi lama tidak sesuai.');
+            }
+            if (strlen($newPass) < 6) {
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi baru minimal 6 karakter.');
+            }
+            if ($newPass !== $confPass) {
+                return redirect()->to('/petugas/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
+            }
+            if (password_verify($newPass, (string) ($existing['password'] ?? ''))) {
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi baru tidak boleh sama dengan kata sandi lama.');
+            }
+
+            $userModel->update($userId, [
+                'password' => password_hash($newPass, PASSWORD_DEFAULT),
+            ]);
+
+            Services::petugasOperational()->recordActivity(
+                'Ubah Kata Sandi',
+                'Memperbarui kata sandi akun petugas.',
+                (string) $this->request->getIPAddress()
+            );
+
+            try {
+                Services::notification()->notifyPasswordChanged(
+                    $userId,
+                    (string) ($existing['nik'] ?? ''),
+                    (string) ($existing['nama_lengkap'] ?? 'Petugas'),
+                    (string) ($existing['email'] ?? ''),
+                    strtolower((string) ($existing['role'] ?? 'petugas')),
+                    'profil'
+                );
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi profil petugas: ' . $e->getMessage());
+            }
+
+            return redirect()->to('/petugas/profil')->with('success', 'Kata sandi baru berhasil dibuat.');
+        }
+
+        // 3. Aksi Perbarui Profil (Nama, Email, Foto, dan opsional Sandi)
+        $rules = [
+            'nama_lengkap' => 'required|min_length[3]|max_length[120]',
+            'email'        => "required|valid_email|is_unique[users.email,id,{$userId}]",
+        ];
+
+        $oldPass         = (string) $this->request->getPost('password_lama');
+        $newPass         = (string) ($this->request->getPost('password_baru') ?? $this->request->getPost('password') ?? '');
+        $confPass        = (string) $this->request->getPost('konfirmasi_password');
+        $passwordChanged = false;
+
+        if ($newPass !== '') {
+            $rules['password'] = 'permit_empty|min_length[6]';
+        }
+
+        if (!$this->validate($rules)) {
+            return redirect()->to('/petugas/profil')->with('error', implode(' ', $this->validator->getErrors()));
+        }
+
+        $namaBaru  = trim((string) $this->request->getPost('nama_lengkap'));
+        $emailBaru = strtolower(trim((string) $this->request->getPost('email')));
+
+        $profileChanged = ($namaBaru !== trim((string) ($existing['nama_lengkap'] ?? '')))
+            || ($emailBaru !== strtolower(trim((string) ($existing['email'] ?? ''))));
+        $photoChanged = false;
+
         $updateData = [
-            'nama_lengkap' => trim((string) $this->request->getPost('nama_lengkap')),
-            'email'        => strtolower(trim((string) $this->request->getPost('email'))),
+            'nama_lengkap' => $namaBaru,
+            'email'        => $emailBaru,
         ];
 
         if ($newPass !== '') {
             if ($oldPass === '' || !password_verify($oldPass, (string) ($existing['password'] ?? ''))) {
-                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi lama tidak sesuai. Masukkan kata sandi saat ini untuk mengganti sandi.');
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi lama tidak sesuai.');
+            }
+            if (strlen($newPass) < 6) {
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi baru minimal 6 karakter.');
             }
             if ($confPass !== '' && $newPass !== $confPass) {
                 return redirect()->to('/petugas/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
+            }
+            if (password_verify($newPass, (string) ($existing['password'] ?? ''))) {
+                return redirect()->to('/petugas/profil')->with('error', 'Kata sandi baru tidak boleh sama dengan kata sandi lama.');
             }
             $updateData['password'] = password_hash($newPass, PASSWORD_DEFAULT);
             $passwordChanged        = true;
@@ -310,7 +393,6 @@ class Petugas extends BaseController
                 return redirect()->to('/petugas/profil')->with('error', 'Foto profil harus berupa JPG/PNG/WEBP maksimal 2 MB.');
             }
             if ($fotoFile->isValid() && !$fotoFile->hasMoved()) {
-                $dir = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'profil';
                 if (!is_dir($dir)) {
                     mkdir($dir, 0755, true);
                 }
@@ -322,6 +404,7 @@ class Petugas extends BaseController
                     @unlink($dir . DIRECTORY_SEPARATOR . $oldFoto);
                 }
                 $updateData['foto_profil'] = $newName;
+                $photoChanged              = true;
             }
         }
 
@@ -339,10 +422,9 @@ class Petugas extends BaseController
             (string) $this->request->getIPAddress()
         );
 
-        $mailNote = '';
         if ($passwordChanged) {
             try {
-                $sent = Services::notification()->notifyPasswordChanged(
+                Services::notification()->notifyPasswordChanged(
                     $userId,
                     (string) ($existing['nik'] ?? ''),
                     $updateData['nama_lengkap'],
@@ -350,15 +432,16 @@ class Petugas extends BaseController
                     strtolower((string) ($existing['role'] ?? 'petugas')),
                     'profil'
                 );
-                if ($sent) {
-                    $mailNote = ' Email konfirmasi perubahan kata sandi telah dikirim.';
-                }
             } catch (\Throwable $e) {
                 log_message('warning', 'Gagal kirim email ubah sandi profil petugas: ' . $e->getMessage());
             }
         }
 
-        return redirect()->to('/petugas/profil')->with('success', 'Profil petugas berhasil diperbarui!' . $mailNote);
+        $msg = ($passwordChanged && !$profileChanged && !$photoChanged)
+            ? 'Kata sandi baru berhasil dibuat.'
+            : 'Profil petugas berhasil diperbarui.';
+
+        return redirect()->to('/petugas/profil')->with('success', $msg);
     }
 
     public function verifikasi()

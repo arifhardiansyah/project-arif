@@ -49,6 +49,15 @@ class ForgotPasswordController extends BaseController
         return $secs . ' detik';
     }
 
+    protected function getProfilePathByRole(string $role): string
+    {
+        return match (strtolower(trim($role))) {
+            'admin'   => '/admin/profil',
+            'petugas' => '/petugas/profil',
+            default   => '/dashboard/profil?tab=password',
+        };
+    }
+
     protected function sendResetOtpEmail(string $toEmail, string $nama, string $otp): array
     {
         return Services::notification()->sendOtpCode(
@@ -64,13 +73,72 @@ class ForgotPasswordController extends BaseController
     {
         helper(['form']);
 
-        if (session()->get('isLoggedIn') === true) {
-            return redirect()->to('/dashboard');
-        }
-
         return view('auth/forgot_password', [
             'title' => 'Lupa Kata Sandi - BPJS Kesehatan',
         ]);
+    }
+
+    /**
+     * Memicu kirim OTP reset sandi langsung 1-klik dari halaman Profil (User / Petugas / Admin).
+     */
+    public function sendOtpFromProfile()
+    {
+        $session = session();
+        if ($session->get('isLoggedIn') !== true || (int) $session->get('id') <= 0) {
+            return redirect()->to('/lupa-password')->with('error', 'Silakan masukkan Email atau NIK Anda.');
+        }
+
+        $role       = strtolower(trim((string) ($session->get('role') ?? 'user')));
+        $returnPath = $this->getProfilePathByRole($role);
+
+        if ($this->isRateLimited('send_profile', 5, 60)) {
+            return redirect()->to($returnPath)->with('error', 'Terlalu banyak permintaan reset kata sandi. Silakan tunggu 1 menit.');
+        }
+
+        $userModel = new UserModel();
+        $user      = $userModel->find((int) $session->get('id'));
+        if (!$user) {
+            return redirect()->to('/logout');
+        }
+
+        $targetEmail = strtolower(trim((string) ($user['email'] ?? '')));
+        if ($targetEmail === '' || !filter_var($targetEmail, FILTER_VALIDATE_EMAIL) || str_ends_with($targetEmail, '.local')) {
+            return redirect()->to($returnPath)->with(
+                'error',
+                'Email akun Anda (' . ($targetEmail ?: '-') . ') belum memakai alamat email aktif. Ubah dulu email ke alamat Gmail aktif di profil ini agar dapat menerima kode OTP.'
+            );
+        }
+
+        $otp        = (string) random_int(100000, 999999);
+        $nama       = (string) ($user['nama_lengkap'] ?? 'Pengguna');
+        $mailResult = $this->sendResetOtpEmail($targetEmail, $nama, $otp);
+
+        if (!$mailResult['ok']) {
+            log_message('error', 'Gagal kirim OTP reset sandi dari profil ke ' . $targetEmail . ': ' . $mailResult['error']);
+
+            return redirect()->to($returnPath)->with(
+                'error',
+                'Gagal mengirim kode OTP ke ' . $targetEmail . '. Pastikan koneksi internet dan SMTP aktif.'
+            );
+        }
+
+        $session->set(self::SESSION_KEY, [
+            'user_id'      => (int) $user['id'],
+            'nik'          => (string) ($user['nik'] ?? ''),
+            'role'         => strtolower((string) ($user['role'] ?? $role)),
+            'nama_lengkap' => $nama,
+            'email'        => $targetEmail,
+            'masked_email' => $this->maskEmail($targetEmail),
+            'otp_hash'     => password_hash($otp, PASSWORD_DEFAULT),
+            'expires_at'   => time() + self::OTP_TTL_SECONDS,
+            'attempts'     => 0,
+            'from_profile' => true,
+        ]);
+
+        return redirect()->to('/reset-password')->with(
+            'success',
+            'Kode OTP 6 digit telah dikirim ke ' . $this->maskEmail($targetEmail) . '. Masukkan sebelum hitungan mundur berakhir.'
+        );
     }
 
     public function sendOtp()
@@ -138,6 +206,7 @@ class ForgotPasswordController extends BaseController
             'otp_hash'     => password_hash($otp, PASSWORD_DEFAULT),
             'expires_at'   => time() + self::OTP_TTL_SECONDS,
             'attempts'     => 0,
+            'from_profile' => session()->get('isLoggedIn') === true,
         ]);
 
         return redirect()->to('/reset-password')->with(
@@ -240,12 +309,15 @@ class ForgotPasswordController extends BaseController
             return redirect()->to('/lupa-password')->with('error', 'Data akun tidak ditemukan.');
         }
 
-        $newPasswordHash = password_hash((string) $this->request->getPost('password'), PASSWORD_DEFAULT);
+        $rawNewPass = (string) $this->request->getPost('password');
+        if (!empty($user['password']) && password_verify($rawNewPass, (string) $user['password'])) {
+            return redirect()->to('/reset-password')->with('error', 'Kata sandi baru tidak boleh sama dengan kata sandi lama.');
+        }
+
         $userModel->update($userId, [
-            'password' => $newPasswordHash,
+            'password' => password_hash($rawNewPass, PASSWORD_DEFAULT),
         ]);
 
-        // Kirim email & notifikasi keamanan bahwa kata sandi telah diperbarui
         try {
             Services::notification()->notifyPasswordChanged(
                 $userId,
@@ -259,14 +331,17 @@ class ForgotPasswordController extends BaseController
             log_message('warning', 'Gagal kirim email konfirmasi reset sandi: ' . $e->getMessage());
         }
 
+        $role        = strtolower((string) ($pending['role'] ?? 'user'));
+        $fromProfile = !empty($pending['from_profile']) && session()->get('isLoggedIn') === true;
         session()->remove(self::SESSION_KEY);
 
-        $redirectTo = (($pending['role'] ?? '') === 'admin') ? '/portal-admin/login' : '/login';
+        if ($fromProfile) {
+            return redirect()->to($this->getProfilePathByRole($role))->with('success', 'Kata sandi baru berhasil dibuat.');
+        }
 
-        return redirect()->to($redirectTo)->with(
-            'success',
-            'Kata sandi berhasil diperbarui! Konfirmasi keamanan telah dikirim ke email Anda.'
-        );
+        $redirectTo = ($role === 'admin') ? '/portal-admin/login' : '/login';
+
+        return redirect()->to($redirectTo)->with('success', 'Kata sandi baru berhasil dibuat.');
     }
 
     public function resendOtp()
