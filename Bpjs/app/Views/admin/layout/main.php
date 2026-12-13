@@ -337,5 +337,6 @@ $adminNama = (string) (session()->get('nama_lengkap') ?? 'Administrator');
     </main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/js/tabler.min.js"></script>
+<?= view('components/floating_notifications') ?>
 </body>
 </html>

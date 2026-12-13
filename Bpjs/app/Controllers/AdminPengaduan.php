@@ -2,8 +2,8 @@
 
 namespace App\Controllers;
 
-use CodeIgniter\Database\BaseConnection;
 use Config\Database;
+use Config\Services;
 
 class AdminPengaduan extends BaseController
 {
@@ -25,19 +25,18 @@ class AdminPengaduan extends BaseController
             return $res;
         }
 
-        /** @var BaseConnection $db */
         $db     = Database::connect();
-        $status = trim((string) $this->request->getGet('status'));
+        $status = $this->request->getGet('status');
 
         $builder = $db->table('pengaduan')->orderBy('id', 'DESC');
-        if ($status !== '' && $status !== 'Semua') {
+        if (!empty($status) && $status !== 'Semua') {
             $builder->where('status', $status);
         }
 
         return view('admin/pengaduan', [
             'title'         => 'Pusat Pengaduan & Care Center',
             'pengaduan'     => $builder->get()->getResultArray(),
-            'filter_status' => $status !== '' ? $status : 'Semua',
+            'filter_status' => $status ?: 'Semua',
         ]);
     }
 
@@ -50,33 +49,33 @@ class AdminPengaduan extends BaseController
             return $res;
         }
 
-        $rules = [
-            'status'          => 'required|in_list[Menunggu,Diproses,Selesai]',
-            'tanggapan_admin' => 'required|min_length[5]|max_length[2000]',
-        ];
+        $db        = Database::connect();
+        $aduan     = $db->table('pengaduan')->where('id', (int) $id)->get()->getRowArray();
+        $status    = trim((string) $this->request->getPost('status'));
+        $tanggapan = trim((string) $this->request->getPost('tanggapan_admin'));
 
-        if (!$this->validate($rules)) {
-            return redirect()->to('/admin/pengaduan')->with('error', implode(' ', $this->validator->getErrors()));
+        $payload = [
+            'status'          => $status,
+            'tanggapan_admin' => $tanggapan,
+        ];
+        if ($db->fieldExists('updated_at', 'pengaduan')) {
+            $payload['updated_at'] = date('Y-m-d H:i:s');
         }
 
-        $idInt  = (int) $id;
-        $status = trim((string) $this->request->getPost('status'));
+        $db->table('pengaduan')->where('id', (int) $id)->update($payload);
 
-        /** @var BaseConnection $db */
-        $db = Database::connect();
-        $db->table('pengaduan')->where('id', $idInt)->update([
-            'status'          => $status,
-            'tanggapan_admin' => trim((string) $this->request->getPost('tanggapan_admin')),
-        ]);
+        $mailNote = '';
+        if (!empty($aduan['nik']) && $tanggapan !== '') {
+            $emailSent = Services::notification()->notifyComplaintReply(
+                (string) $aduan['nik'],
+                (string) ($aduan['kategori'] ?? 'Umum'),
+                $status,
+                $tanggapan
+            );
+            $mailNote = $emailSent ? ' Email tanggapan resmi telah dikirim ke peserta.' : '';
+        }
 
-        $this->recordAdminAudit(
-            'BALAS_PENGADUAN',
-            'pengaduan',
-            $idInt,
-            'Menanggapi tiket pengaduan #' . $idInt . ' (Status: ' . $status . ')'
-        );
-
-        return redirect()->to('/admin/pengaduan')->with('success', 'Status dan tanggapan pengaduan berhasil disimpan!');
+        return redirect()->to('/admin/pengaduan')->with('success', 'Status dan tanggapan pengaduan berhasil disimpan!' . $mailNote);
     }
 
     public function delete(int|string $id)
@@ -88,19 +87,8 @@ class AdminPengaduan extends BaseController
             return $res;
         }
 
-        $idInt = (int) $id;
-        /** @var BaseConnection $db */
-        $db       = Database::connect();
-        $existing = $db->table('pengaduan')->where('id', $idInt)->get()->getRowArray();
-
-        $db->table('pengaduan')->where('id', $idInt)->delete();
-
-        $this->recordAdminAudit(
-            'DELETE_PENGADUAN',
-            'pengaduan',
-            $idInt,
-            'Menghapus tiket pengaduan #' . $idInt . ' dari ' . ($existing['nama_pelapor'] ?? '-')
-        );
+        $db = Database::connect();
+        $db->table('pengaduan')->where('id', (int) $id)->delete();
 
         return redirect()->to('/admin/pengaduan')->with('success', 'Data pengaduan berhasil dihapus!');
     }

@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Models\UserModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
+use Config\Services;
 
 class AdminPeserta extends BaseController
 {
@@ -235,11 +236,12 @@ class AdminPeserta extends BaseController
             return redirect()->to('/admin/peserta')->with('error', implode(' ', $this->validator->getErrors()));
         }
 
-        $oldNik   = trim((string) ($existing['nik'] ?? ''));
-        $nik      = trim((string) $this->request->getPost('nik'));
-        $nama     = trim((string) $this->request->getPost('nama_lengkap'));
-        $email    = strtolower(trim((string) $this->request->getPost('email')));
-        $isActive = $this->request->getPost('is_active') ? 1 : 0;
+        $oldNik    = trim((string) ($existing['nik'] ?? ''));
+        $oldActive = (int) ($existing['is_active'] ?? 1);
+        $nik       = trim((string) $this->request->getPost('nik'));
+        $nama      = trim((string) $this->request->getPost('nama_lengkap'));
+        $email     = strtolower(trim((string) $this->request->getPost('email')));
+        $isActive  = $this->request->getPost('is_active') ? 1 : 0;
 
         /** @var BaseConnection $db */
         $db = Database::connect();
@@ -249,7 +251,6 @@ class AdminPeserta extends BaseController
             return redirect()->to('/admin/peserta')->with('error', 'NIK tidak dapat diubah karena akun ini sudah terhubung dengan data kepesertaan JKN-KIS.');
         }
 
-        // Status is_jkn_registered bersifat read-only (hanya dikontrol otomatis oleh siklus verifikasi + Payment Gateway)
         $data = [
             'nik'          => $nik,
             'nama_lengkap' => $nama,
@@ -257,12 +258,14 @@ class AdminPeserta extends BaseController
             'is_active'    => $isActive,
         ];
 
-        $newPass = trim((string) $this->request->getPost('password'));
+        $newPass         = trim((string) $this->request->getPost('password'));
+        $passwordChanged = false;
         if ($newPass !== '') {
             if (strlen($newPass) < 6) {
                 return redirect()->to('/admin/peserta')->with('error', 'Kata sandi reset minimal 6 karakter.');
             }
             $data['password'] = password_hash($newPass, PASSWORD_DEFAULT);
+            $passwordChanged  = true;
         }
 
         $userModel->update($idInt, $data);
@@ -281,7 +284,47 @@ class AdminPeserta extends BaseController
             'Memperbarui akun peserta: ' . $nama . ' (Status login: ' . ($isActive ? 'AKTIF' : 'NONAKTIF') . ')'
         );
 
-        return redirect()->to('/admin/peserta')->with('success', 'Data akun peserta berhasil diperbarui!');
+        $mailNotes = [];
+        if ($oldActive !== $isActive) {
+            try {
+                $sent = Services::notification()->notifyAccountStatusChanged(
+                    $idInt,
+                    $nik,
+                    $nama,
+                    $email,
+                    $isActive === 1
+                );
+                if ($sent) {
+                    $mailNotes[] = 'email status akun';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email status akun peserta oleh admin: ' . $e->getMessage());
+            }
+        }
+
+        if ($passwordChanged) {
+            try {
+                $sent = Services::notification()->notifyPasswordChanged(
+                    $idInt,
+                    $nik,
+                    $nama,
+                    $email,
+                    'user',
+                    'profil'
+                );
+                if ($sent) {
+                    $mailNotes[] = 'email perubahan sandi';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi peserta oleh admin: ' . $e->getMessage());
+            }
+        }
+
+        $noteSuffix = !empty($mailNotes)
+            ? (' Notifikasi ' . implode(' & ', $mailNotes) . ' telah dikirim ke peserta.')
+            : '';
+
+        return redirect()->to('/admin/peserta')->with('success', 'Data akun peserta berhasil diperbarui!' . $noteSuffix);
     }
 
     public function delete(int|string $id)
@@ -311,25 +354,32 @@ class AdminPeserta extends BaseController
 
             // Bersihkan seluruh relasi anak agar tidak meninggalkan data yatim (orphaned records)
             if ($nik !== '') {
-                $childTables = [
-                    'antrean_fktp'           => 'nik_peserta',
-                    'skrining_kesehatan'     => 'nik_peserta',
-                    'payment_transactions'   => 'nik_pendaftar',
-                    'pencetakan_kartu'       => 'nik_pendaftar',
-                    'pembayaran_iuran'       => 'nik_pendaftar',
-                    'verifikasi_pendaftaran' => 'nik_pendaftar',
-                    'detail_faskes_peserta'  => 'nik_peserta',
-                    'alamat_peserta'         => 'nik_peserta',
-                    'anggota_keluarga'       => 'nik_pendaftar',
-                    'pendaftar'              => 'nik_pendaftar',
-                    'peserta'                => 'nik_peserta',
+                $childRelations = [
+                    ['notifikasi', 'target_nik'],
+                    ['surat_rujukan', 'nik_peserta'],
+                    ['antrean_fktp', 'nik_peserta'],
+                    ['skrining_kesehatan', 'nik_peserta'],
+                    ['payment_transactions', 'nik_pendaftar'],
+                    ['pencetakan_kartu', 'nik_pendaftar'],
+                    ['pembayaran_iuran', 'nik_pendaftar'],
+                    ['verifikasi_pendaftaran', 'nik_pendaftar'],
+                    ['detail_faskes_peserta', 'nik_peserta'],
+                    ['alamat_peserta', 'nik_peserta'],
+                    ['anggota_keluarga', 'nik_kepala'],
+                    ['anggota_keluarga', 'nik_pendaftar'],
+                    ['pendaftar', 'nik_pendaftar'],
+                    ['peserta', 'nik_peserta'],
                 ];
 
-                foreach ($childTables as $tbl => $col) {
+                foreach ($childRelations as [$tbl, $col]) {
                     if ($db->tableExists($tbl) && $db->fieldExists($col, $tbl)) {
                         $db->table($tbl)->where($col, $nik)->delete();
                     }
                 }
+            }
+
+            if ($db->tableExists('notifikasi_read_state')) {
+                $db->table('notifikasi_read_state')->where('user_id', $idInt)->delete();
             }
 
             if (!empty($target['foto_profil'])) {

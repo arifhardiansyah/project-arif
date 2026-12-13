@@ -266,9 +266,10 @@ class Petugas extends BaseController
             'email'        => "required|valid_email|is_unique[users.email,id,{$userId}]",
         ];
 
-        $oldPass  = (string) $this->request->getPost('password_lama');
-        $newPass  = trim((string) $this->request->getPost('password'));
-        $confPass = (string) $this->request->getPost('konfirmasi_password');
+        $oldPass         = (string) $this->request->getPost('password_lama');
+        $newPass         = trim((string) $this->request->getPost('password'));
+        $confPass        = (string) $this->request->getPost('konfirmasi_password');
+        $passwordChanged = false;
 
         if ($newPass !== '') {
             $rules['password'] = 'min_length[6]';
@@ -297,6 +298,7 @@ class Petugas extends BaseController
                 return redirect()->to('/petugas/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
             }
             $updateData['password'] = password_hash($newPass, PASSWORD_DEFAULT);
+            $passwordChanged        = true;
         }
 
         $fotoFile = $this->request->getFile('foto_profil');
@@ -337,7 +339,26 @@ class Petugas extends BaseController
             (string) $this->request->getIPAddress()
         );
 
-        return redirect()->to('/petugas/profil')->with('success', 'Profil petugas berhasil diperbarui!');
+        $mailNote = '';
+        if ($passwordChanged) {
+            try {
+                $sent = Services::notification()->notifyPasswordChanged(
+                    $userId,
+                    (string) ($existing['nik'] ?? ''),
+                    $updateData['nama_lengkap'],
+                    $updateData['email'],
+                    strtolower((string) ($existing['role'] ?? 'petugas')),
+                    'profil'
+                );
+                if ($sent) {
+                    $mailNote = ' Email konfirmasi perubahan kata sandi telah dikirim.';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi profil petugas: ' . $e->getMessage());
+            }
+        }
+
+        return redirect()->to('/petugas/profil')->with('success', 'Profil petugas berhasil diperbarui!' . $mailNote);
     }
 
     public function verifikasi()
@@ -408,6 +429,16 @@ class Petugas extends BaseController
             $nik
         );
 
+        $mailNote = '';
+        try {
+            $emailSent = Services::notification()->notifyKycResult($nik, $status, $catatan, $initialBill);
+            if ($emailSent) {
+                $mailNote = ' Email pemberitahuan otomatis telah dikirim ke peserta.';
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email hasil verifikasi KYC petugas: ' . $e->getMessage());
+        }
+
         if ($status === 'diterima') {
             $tglBayarLbl = !empty($initialBill['tgl_bisa_bayar'])
                 ? date('d M Y', strtotime((string) $initialBill['tgl_bisa_bayar']))
@@ -415,11 +446,11 @@ class Petugas extends BaseController
 
             return redirect()->to('/petugas/verifikasi')->with(
                 'success',
-                'Berkas disetujui! Tagihan iuran pertama otomatis diterbitkan sesuai aturan resmi (dapat dibayar peserta mulai ' . $tglBayarLbl . ' / H+14 melalui Payment Gateway).'
+                'Berkas disetujui! Tagihan iuran pertama otomatis diterbitkan sesuai aturan resmi (mulai ' . $tglBayarLbl . ' / H+14).' . $mailNote
             );
         }
 
-        return redirect()->to('/petugas/verifikasi')->with('success', 'Berkas ditolak dengan catatan perbaikan untuk peserta.');
+        return redirect()->to('/petugas/verifikasi')->with('success', 'Berkas ditolak dengan catatan perbaikan untuk peserta.' . $mailNote);
     }
 
     public function cetakKartu()
@@ -471,7 +502,17 @@ class Petugas extends BaseController
             $nik
         );
 
-        return redirect()->to('/petugas/kartu')->with('success', 'Proses pencetakan Kartu KIS fisik berhasil dicatat!');
+        $mailNote = '';
+        try {
+            $emailSent = Services::notification()->notifyCardStatus($nik, $statusCetak);
+            if ($emailSent) {
+                $mailNote = ' Email pembaruan status kartu dikirim ke peserta.';
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email status cetak kartu petugas: ' . $e->getMessage());
+        }
+
+        return redirect()->to('/petugas/kartu')->with('success', 'Proses pencetakan Kartu KIS fisik berhasil dicatat!' . $mailNote);
     }
 
     public function updateCetak(string $idCetak)
@@ -502,7 +543,19 @@ class Petugas extends BaseController
             $row['nik_pendaftar'] ?? null
         );
 
-        return redirect()->to('/petugas/kartu')->with('success', 'Status logistik / pengiriman Kartu KIS berhasil diperbarui!');
+        $mailNote = '';
+        if (!empty($row['nik_pendaftar'])) {
+            try {
+                $emailSent = Services::notification()->notifyCardStatus((string) $row['nik_pendaftar'], $status);
+                if ($emailSent) {
+                    $mailNote = ' Email pemberitahuan dikirim ke peserta.';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email update logistik kartu petugas: ' . $e->getMessage());
+            }
+        }
+
+        return redirect()->to('/petugas/kartu')->with('success', 'Status logistik / pengiriman Kartu KIS berhasil diperbarui!' . $mailNote);
     }
 
     public function balasPengaduan(int|string $id)
@@ -525,21 +578,45 @@ class Petugas extends BaseController
         /** @var BaseConnection $db */
         $db     = Database::connect();
         $idInt  = (int) $id;
+        $aduan  = $db->table('pengaduan')->where('id', $idInt)->get()->getRowArray();
         $status = trim((string) $this->request->getPost('status'));
         $balas  = trim((string) $this->request->getPost('tanggapan_admin'));
 
-        $db->table('pengaduan')->where('id', $idInt)->update([
+        $payload = [
             'status'          => $status,
             'tanggapan_admin' => $balas,
-        ]);
+        ];
+        if ($db->fieldExists('updated_at', 'pengaduan')) {
+            $payload['updated_at'] = date('Y-m-d H:i:s');
+        }
+
+        $db->table('pengaduan')->where('id', $idInt)->update($payload);
 
         Services::petugasOperational()->recordActivity(
             'Tanggapi Pengaduan',
             'Membalas pengaduan peserta #' . $idInt . ' dengan status: ' . $status,
-            (string) $this->request->getIPAddress()
+            (string) $this->request->getIPAddress(),
+            $aduan['nik'] ?? null
         );
 
-        return redirect()->to('/petugas/pengaduan')->with('success', 'Tanggapan pengaduan peserta berhasil disimpan!');
+        $mailNote = '';
+        if (!empty($aduan['nik']) && $balas !== '') {
+            try {
+                $emailSent = Services::notification()->notifyComplaintReply(
+                    (string) $aduan['nik'],
+                    (string) ($aduan['kategori'] ?? 'Umum'),
+                    $status,
+                    $balas
+                );
+                if ($emailSent) {
+                    $mailNote = ' Email tanggapan resmi telah dikirim ke peserta.';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email balasan pengaduan petugas: ' . $e->getMessage());
+            }
+        }
+
+        return redirect()->to('/petugas/pengaduan')->with('success', 'Tanggapan pengaduan peserta berhasil disimpan!' . $mailNote);
     }
 
     public function exportReport()

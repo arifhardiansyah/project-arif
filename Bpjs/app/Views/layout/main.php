@@ -118,5 +118,6 @@ $metaRobots   = (string) ($meta_robots ?? ($isPrivate ? 'noindex, nofollow' : 'i
         });
     </script>
     <?= $this->renderSection('extra-js') ?>
+    <?= view('components/floating_notifications') ?>
 </body>
 </html>

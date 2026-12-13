@@ -3,15 +3,32 @@
 namespace App\Controllers;
 
 use App\Models\UserModel;
+use Config\Services;
 
 class AuthController extends BaseController
 {
+    protected const OTP_TTL_SECONDS = 120; // Masa berlaku OTP registrasi: 120 detik (2 menit)
+
     protected function checkRateLimit(string $scope, int $maxAttempts = 5, int $seconds = 60): bool
     {
-        $throttler = \Config\Services::throttler();
+        $throttler = Services::throttler();
         $key       = $scope . '_' . md5((string) $this->request->getIPAddress());
 
         return $throttler->check($key, $maxAttempts, $seconds) !== false;
+    }
+
+    protected function formatOtpDurationLabel(): string
+    {
+        $mins = (int) floor(self::OTP_TTL_SECONDS / 60);
+        $secs = self::OTP_TTL_SECONDS % 60;
+
+        if ($mins > 0 && $secs === 0) {
+            return $mins . ' menit';
+        }
+        if ($mins > 0) {
+            return $mins . ' menit ' . $secs . ' detik';
+        }
+        return $secs . ' detik';
     }
 
     public function login()
@@ -277,39 +294,13 @@ class AuthController extends BaseController
 
     protected function sendOtpEmail(string $toEmail, string $nama, string $otp): array
     {
-        $emailService = \Config\Services::email();
-
-        $htmlMessage = '
-            <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
-                <div style="background: #0252ad; color: #ffffff; padding: 24px 28px;">
-                    <h2 style="margin: 0; font-size: 20px;">Kode Verifikasi (OTP) - BPJS Kesehatan</h2>
-                </div>
-                <div style="padding: 28px; color: #1e293b; line-height: 1.6; font-size: 14px;">
-                    <p>Halo <strong>' . esc($nama) . '</strong>,</p>
-                    <p>Gunakan kode verifikasi 6 digit berikut untuk menyelesaikan pendaftaran akun Anda:</p>
-                    <div style="text-align: center; margin: 26px 0;">
-                        <span style="display: inline-block; background: #eff6ff; color: #0252ad; font-size: 32px; font-weight: 800; letter-spacing: 8px; padding: 14px 28px; border-radius: 12px; border: 1px dashed #0252ad;">
-                            ' . esc($otp) . '
-                        </span>
-                    </div>
-                    <p style="font-size: 12px; color: #64748b;">Kode ini berlaku selama <strong>10 menit</strong>. Jangan bagikan kode ini kepada siapa pun.</p>
-                </div>
-            </div>
-        ';
-
-        $emailService->clear();
-        $emailService->setTo($toEmail);
-        $emailService->setSubject('Kode OTP Verifikasi Pendaftaran - BPJS Kesehatan');
-        $emailService->setMessage($htmlMessage);
-
-        if ($emailService->send(false)) {
-            return ['ok' => true, 'error' => ''];
-        }
-
-        return [
-            'ok'    => false,
-            'error' => $emailService->printDebugger(['headers']),
-        ];
+        return Services::notification()->sendOtpCode(
+            $toEmail,
+            $nama,
+            $otp,
+            'register',
+            $this->formatOtpDurationLabel()
+        );
     }
 
     public function attemptRegister()
@@ -324,7 +315,7 @@ class AuthController extends BaseController
         }
 
         $rules = [
-            'nik'           => [
+            'nik'          => [
                 'rules'  => 'required|numeric|is_unique[users.nik]|min_length[16]|max_length[16]',
                 'errors' => [
                     'required'   => 'NIK wajib diisi.',
@@ -334,14 +325,14 @@ class AuthController extends BaseController
                     'max_length' => 'NIK harus tepat 16 digit.',
                 ],
             ],
-            'nama_lengkap'  => [
+            'nama_lengkap' => [
                 'rules'  => 'required|min_length[3]',
                 'errors' => [
                     'required'   => 'Nama lengkap wajib diisi.',
                     'min_length' => 'Nama lengkap minimal 3 karakter.',
                 ],
             ],
-            'email'         => [
+            'email'        => [
                 'rules'  => 'required|valid_email|is_unique[users.email]',
                 'errors' => [
                     'required'    => 'Email wajib diisi.',
@@ -349,30 +340,24 @@ class AuthController extends BaseController
                     'is_unique'   => 'Email ini sudah terdaftar.',
                 ],
             ],
-            'password'      => [
+            'password'     => [
                 'rules'  => 'required|min_length[6]',
                 'errors' => [
                     'required'   => 'Kata sandi wajib diisi.',
                     'min_length' => 'Kata sandi minimal 6 karakter.',
                 ],
             ],
-            'confpassword'  => [
+            'confpassword' => [
                 'rules'  => 'required|matches[password]',
                 'errors' => [
                     'required' => 'Konfirmasi kata sandi wajib diisi.',
                     'matches'  => 'Konfirmasi kata sandi tidak cocok dengan kata sandi.',
                 ],
             ],
-            'captcha'       => [
+            'captcha'      => [
                 'rules'  => 'required',
                 'errors' => [
                     'required' => 'Kode keamanan (CAPTCHA) wajib diisi.',
-                ],
-            ],
-            'agree_privacy' => [
-                'rules'  => 'required',
-                'errors' => [
-                    'required' => 'Anda wajib menyetujui Kebijakan Privasi & Pemrosesan Data Pribadi sebelum mendaftar.',
                 ],
             ],
         ];
@@ -417,13 +402,13 @@ class AuthController extends BaseController
             'email'        => $email,
             'password'     => password_hash((string) $this->request->getPost('password'), PASSWORD_DEFAULT),
             'otp_hash'     => password_hash($otp, PASSWORD_DEFAULT),
-            'expires_at'   => time() + 600,
+            'expires_at'   => time() + self::OTP_TTL_SECONDS,
             'attempts'     => 0,
         ]);
 
         return redirect()->to('/verify-otp')->with(
             'success',
-            'Kode OTP 6 digit telah dikirim ke ' . $email . '. Masukkan kode dari kotak masuk email Anda untuk menyelesaikan pendaftaran.'
+            'Kode OTP 6 digit telah dikirim ke ' . $email . '. Masukkan sebelum hitungan mundur berakhir.'
         );
     }
 
@@ -434,9 +419,14 @@ class AuthController extends BaseController
             return redirect()->to('/register')->with('error', 'Sesi pendaftaran tidak ditemukan atau sudah berakhir. Silakan daftar ulang.');
         }
 
+        $expiresAt        = (int) ($pending['expires_at'] ?? 0);
+        $remainingSeconds = max(0, $expiresAt - time());
+
         return view('auth/verify_otp', [
-            'title' => 'Verifikasi Kode OTP Email',
-            'email' => $pending['email'],
+            'title'             => 'Verifikasi Kode OTP Email - BPJS Kesehatan',
+            'email'             => (string) ($pending['email'] ?? ''),
+            'remaining_seconds' => $remainingSeconds,
+            'otp_ttl'           => self::OTP_TTL_SECONDS,
         ]);
     }
 
@@ -452,7 +442,7 @@ class AuthController extends BaseController
         }
 
         if (time() > (int) ($pending['expires_at'] ?? 0)) {
-            return redirect()->to('/verify-otp')->with('error', 'Kode OTP sudah kedaluwarsa. Klik tombol Kirim Ulang OTP.');
+            return redirect()->to('/verify-otp')->with('error', 'Kode OTP sudah hangus dan tidak berlaku lagi. Klik Kirim Ulang OTP untuk mendapatkan kode baru.');
         }
 
         $inputOtp = trim((string) $this->request->getPost('otp'));
@@ -480,7 +470,7 @@ class AuthController extends BaseController
             return redirect()->to('/login')->with('error', 'NIK atau Email tersebut sudah terdaftar. Silakan langsung login.');
         }
 
-        $userModel->insert([
+        $newUserId = (int) $userModel->insert([
             'nik'               => $pending['nik'],
             'nama_lengkap'      => $pending['nama_lengkap'],
             'email'             => $pending['email'],
@@ -494,22 +484,42 @@ class AuthController extends BaseController
             'can_read'          => 1,
             'can_update'        => 1,
             'can_delete'        => 1,
-        ]);
+        ], true);
+
+        // Kirim email resmi pemberitahuan akun berhasil dibuat & aktif
+        try {
+            Services::notification()->notifyAccountCreated(
+                $newUserId,
+                (string) $pending['nik'],
+                (string) $pending['nama_lengkap'],
+                (string) $pending['email']
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email selamat datang akun baru: ' . $e->getMessage());
+        }
 
         session()->remove('pending_register');
 
-        return redirect()->to('/login')->with('success', 'Email berhasil diverifikasi dan akun Anda telah dibuat! Silakan login.');
+        return redirect()->to('/login')->with('success', 'Email berhasil diverifikasi dan akun Anda telah dibuat! Konfirmasi aktivasi telah dikirim ke email Anda.');
     }
 
     public function resendOtp()
     {
-        if (!$this->checkRateLimit('resend_otp', 2, 60)) {
-            return redirect()->to('/verify-otp')->with('error', 'Tunggu 1 menit sebelum meminta kirim ulang kode OTP.');
+        if (!$this->checkRateLimit('resend_otp', 5, 120)) {
+            return redirect()->to('/verify-otp')->with('error', 'Terlalu banyak permintaan kirim ulang OTP. Silakan tunggu sebentar.');
         }
 
         $pending = session()->get('pending_register');
         if (empty($pending)) {
             return redirect()->to('/register')->with('error', 'Sesi pendaftaran tidak ditemukan. Silakan daftar ulang.');
+        }
+
+        $sisaDetik = (int) ($pending['expires_at'] ?? 0) - time();
+        if ($sisaDetik > 0) {
+            return redirect()->to('/verify-otp')->with(
+                'error',
+                'Kode OTP sebelumnya masih aktif (' . $sisaDetik . ' detik tersisa). Tunggu hingga waktu habis untuk meminta OTP baru.'
+            );
         }
 
         $otp        = (string) random_int(100000, 999999);
@@ -520,12 +530,13 @@ class AuthController extends BaseController
             return redirect()->to('/verify-otp')->with('error', 'Gagal mengirim ulang kode OTP. Cek koneksi dan SMTP.');
         }
 
+        // Kode lama hangus karena hash ditimpa kode baru
         $pending['otp_hash']   = password_hash($otp, PASSWORD_DEFAULT);
-        $pending['expires_at'] = time() + 600;
+        $pending['expires_at'] = time() + self::OTP_TTL_SECONDS;
         $pending['attempts']   = 0;
         session()->set('pending_register', $pending);
 
-        return redirect()->to('/verify-otp')->with('success', 'Kode OTP baru telah dikirim ulang ke ' . $pending['email'] . '.');
+        return redirect()->to('/verify-otp')->with('success', 'Kode OTP baru telah dikirim ke ' . $pending['email'] . '. Kode lama sudah tidak berlaku.');
     }
 
     protected function clearAuthSession(): void

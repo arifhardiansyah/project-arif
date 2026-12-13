@@ -4,6 +4,7 @@ namespace App\Services;
 
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
+use Config\Services;
 
 class BillingCycleService
 {
@@ -29,10 +30,6 @@ class BillingCycleService
             && $db->fieldExists('jatuh_tempo', 'pembayaran_iuran');
     }
 
-    /**
-     * Sinkronisasi siklus bulanan otomatis (maksimal 1x per hari di localhost,
-     * atau dipaksa via Cron Job `php spark billing:sync`).
-     */
     public function syncIfNeeded(bool $force = false): array
     {
         if (!$this->isSchemaReady()) {
@@ -57,10 +54,6 @@ class BillingCycleService
         ];
     }
 
-    /**
-     * Menerbitkan tagihan iuran pertama bagi peserta baru setelah berkas KYC diterima
-     * dengan masa tunggu resmi 14 hari (H+14 s.d. H+30).
-     */
     public function createInitialBill(string $nik, ?string $tglVerifikasi = null): ?array
     {
         $db = $this->db();
@@ -118,10 +111,6 @@ class BillingCycleService
         return $row;
     }
 
-    /**
-     * Menerbitkan tagihan bulanan tetap (jatuh tempo tgl 10) untuk peserta
-     * yang pernah aktif, melewati peserta yang sudah membayar di muka.
-     */
     public function generateMonthlyBills(?string $targetPeriode = null): array
     {
         $periode = ($targetPeriode && preg_match('/^\d{4}-\d{2}$/', $targetPeriode))
@@ -152,7 +141,6 @@ class BillingCycleService
                 continue;
             }
 
-            // Jika bulan tersebut sudah ada (misal sudah lunas karena bayar di muka), lewati
             $exists = $db->table('pembayaran_iuran')
                 ->where('nik_pendaftar', $nik)
                 ->where('periode_bulan', $periode)
@@ -204,9 +192,6 @@ class BillingCycleService
         ];
     }
 
-    /**
-     * Mengevaluasi status kepesertaan seluruh peserta berdasarkan kalender resmi BPJS.
-     */
     public function evaluateDelinquency(?string $referenceDate = null): array
     {
         if (!$this->isSchemaReady()) {
@@ -246,13 +231,6 @@ class BillingCycleService
         ];
     }
 
-    /**
-     * Aturan resmi BPJS Kesehatan:
-     * - Belum pernah lunas 1x pun -> MENUNGGU_AKTIVASI / BELUM_DAFTAR
-     * - Pernah lunas & ada tagihan bulan sebelumnya (periode_bulan < bulan sekarang) belum lunas
-     *   -> NONAKTIF_MENUNGGAK (berlaku otomatis tgl 1 bulan berikutnya)
-     * - Pernah lunas & tidak ada tunggakan bulan sebelumnya -> AKTIF
-     */
     public function syncParticipantStatus(string $nik, ?string $referenceDate = null): string
     {
         $nik = trim($nik);
@@ -266,12 +244,20 @@ class BillingCycleService
             : date('Y-m-d');
         $currentMonth = substr($refDate, 0, 7);
 
+        $prevStatus = '';
+        if ($db->tableExists('users') && $db->fieldExists('status_kepesertaan', 'users')) {
+            $prevRow    = $db->table('users')->select('status_kepesertaan')->where('nik', $nik)->get()->getRowArray();
+            $prevStatus = strtoupper(trim((string) ($prevRow['status_kepesertaan'] ?? '')));
+        }
+
         $hasEverLunas = $db->tableExists('pembayaran_iuran')
             ? $db->table('pembayaran_iuran')
                 ->where('nik_pendaftar', $nik)
                 ->where('status_pembayaran', 'lunas')
                 ->countAllResults() > 0
             : false;
+
+        $overdueBills = [];
 
         if (!$hasEverLunas) {
             $inPendaftar = $db->tableExists('pendaftar')
@@ -281,17 +267,18 @@ class BillingCycleService
             $status = $inPendaftar ? 'MENUNGGU_AKTIVASI' : 'BELUM_DAFTAR';
             $isReg  = 0;
         } else {
-            $suspendedOverdueCount = 0;
             if ($this->isSchemaReady()) {
-                $suspendedOverdueCount = $db->table('pembayaran_iuran')
+                $overdueBills = $db->table('pembayaran_iuran')
+                    ->select('nominal_iuran')
                     ->where('nik_pendaftar', $nik)
                     ->where('status_pembayaran !=', 'lunas')
                     ->where('periode_bulan IS NOT NULL', null, false)
                     ->where('periode_bulan <', $currentMonth)
-                    ->countAllResults();
+                    ->get()
+                    ->getResultArray();
             }
 
-            if ($suspendedOverdueCount > 0) {
+            if (count($overdueBills) > 0) {
                 $status = 'NONAKTIF_MENUNGGAK';
                 $isReg  = 0;
             } else {
@@ -308,13 +295,20 @@ class BillingCycleService
             $db->table('users')->where('nik', $nik)->update($upd);
         }
 
+        // Kirim email peringatan nonaktif saat baru berpindah ke NONAKTIF_MENUNGGAK
+        if ($status === 'NONAKTIF_MENUNGGAK' && $prevStatus !== 'NONAKTIF_MENUNGGAK') {
+            $jumlahTunggakan = count($overdueBills);
+            $totalTunggakan  = array_sum(array_map(static fn (array $r): int => (int) ($r['nominal_iuran'] ?? 0), $overdueBills));
+            try {
+                Services::notification()->notifyMembershipSuspended($nik, $jumlahTunggakan, $totalTunggakan);
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email penonaktifan kartu KIS: ' . $e->getMessage());
+            }
+        }
+
         return $status;
     }
 
-    /**
-     * Ringkasan status iuran, masa tunggu H+14, tenggang tgl 10–akhir bulan,
-     * tunggakan nonaktif tgl 1, dan saldo bulan yang sudah dibayar di muka.
-     */
     public function getParticipantBillingSummary(string $nik): array
     {
         $db           = $this->db();
@@ -349,8 +343,8 @@ class BillingCycleService
         $bills = $builder->orderBy('tgl_terbit', 'DESC')->get()->getResultArray();
 
         $hasEverLunas       = false;
-        $suspendedBills     = []; // periode_bulan < bulan ini (menyebabkan kartu nonaktif)
-        $gracePastDueBills  = []; // periode bulan ini tapi lewat tgl 10 (kartu masih aktif s.d. akhir bulan)
+        $suspendedBills     = [];
+        $gracePastDueBills  = [];
         $unpaidBills        = [];
         $totalTunggakan     = 0;
         $totalBelumBayar    = 0;
@@ -401,7 +395,6 @@ class BillingCycleService
             ? 'AKTIF'
             : ($isMenunggak ? 'NONAKTIF_MENUNGGAK' : (!empty($bills) ? 'MENUNGGU_AKTIVASI' : 'BELUM_DAFTAR'));
 
-        // Cek masa tunggu H+14 bagi peserta baru yang belum pernah lunas
         $isMasaTunggu   = false;
         $tglBisaBayar   = null;
         $sisaHariTunggu = 0;
@@ -439,14 +432,9 @@ class BillingCycleService
         ];
     }
 
-    /**
-     * Menyusun rincian checkout untuk pembayaran resmi (tunggakan + bulan ini + bayar di muka 1-12 bulan).
-     * Nominal dihitung 100% di sisi server dari database.
-     */
     public function buildCheckoutPlan(string $nik, int $extraMonths = 0): array
     {
-        $db    = $this->db();
-        $today = date('Y-m-d');
+        $db = $this->db();
 
         $pendaftar = $db->table('pendaftar p')
             ->select('p.*, k.iuran_perbulan')
@@ -471,7 +459,6 @@ class BillingCycleService
 
         $summary = $this->getParticipantBillingSummary($nik);
 
-        // Tegakkan aturan resmi masa tunggu 14 hari bagi peserta baru
         if (!$summary['has_ever_lunas'] && $summary['is_masa_tunggu']) {
             $tglFmt = !empty($summary['tgl_bisa_bayar'])
                 ? date('d M Y', strtotime((string) $summary['tgl_bisa_bayar']))
@@ -491,7 +478,6 @@ class BillingCycleService
         $items        = [];
         $usedPeriodes = [];
 
-        // 1. Masukkan seluruh tagihan yang belum lunas (tunggakan + bulan berjalan)
         foreach ($summary['tagihan_belum_lunas'] as $bill) {
             if (($bill['status_pembayaran'] ?? '') === 'lunas') {
                 continue;
@@ -510,7 +496,6 @@ class BillingCycleService
             ];
         }
 
-        // Cari bulan terakhir yang sudah lunas atau sudah masuk daftar bayar
         $maxPeriode = date('Y-m', strtotime('-1 month'));
         foreach ($summary['riwayat_tagihan'] as $b) {
             $p = (string) ($b['periode_bulan'] ?? '');
@@ -524,12 +509,10 @@ class BillingCycleService
             }
         }
 
-        // Jika tidak ada tunggakan/tagihan belum bayar dan peserta tidak pilih tambahan, default +1 bulan di muka
         if (empty($items) && $extraMonths === 0) {
             $extraMonths = 1;
         }
 
-        // 2. Tambahkan bulan bayar di muka (dibatasi maksimal total 12 bulan per transaksi)
         $cursorPeriode = $maxPeriode;
         for ($i = 0; $i < $extraMonths && count($items) < 12; $i++) {
             $cursorPeriode = date('Y-m', strtotime($cursorPeriode . '-01 +1 month'));

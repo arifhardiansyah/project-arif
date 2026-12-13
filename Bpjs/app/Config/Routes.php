@@ -26,6 +26,12 @@ $routes->get('captcha', 'AuthController::captcha');
 $routes->get('verify-otp', 'AuthController::verifyOtpForm');
 $routes->post('verify-otp', 'AuthController::attemptVerifyOtp');
 $routes->post('resend-otp', 'AuthController::resendOtp');
+// Route Lupa & Reset Kata Sandi via OTP Email
+$routes->get('lupa-password', 'ForgotPasswordController::index');
+$routes->post('lupa-password', 'ForgotPasswordController::sendOtp');
+$routes->get('reset-password', 'ForgotPasswordController::resetForm');
+$routes->post('reset-password', 'ForgotPasswordController::processReset');
+$routes->post('reset-password/resend', 'ForgotPasswordController::resendOtp');
 
 // Route Dashboard Utama & Layanan Mobile JKN Peserta (Dilindungi AuthFilter)
 $routes->group('dashboard', ['filter' => 'auth'], static function ($routes) {
@@ -173,4 +179,8 @@ $routes->group('admin', ['filter' => 'admin'], static function ($routes) {
     $routes->post('informasi/regulasi/delete/(:num)', 'AdminInformasi::deleteRegulasi/$1');
     $routes->post('informasi/faq/store', 'AdminInformasi::storeFaq');
     $routes->post('informasi/faq/delete/(:num)', 'AdminInformasi::deleteFaq/$1');
+
+    // API Notifikasi Melayang Real-Time (Admin, Petugas, & Peserta)
+    $routes->get('api/notifications/feed', 'NotificationController::feed');
+    $routes->post('api/notifications/read-all', 'NotificationController::markAllRead');
 });

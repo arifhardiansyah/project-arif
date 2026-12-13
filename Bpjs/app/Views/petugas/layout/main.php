@@ -659,5 +659,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 <?= $this->renderSection('extra-js') ?>
+<?= view('components/floating_notifications') ?>
 </body>
 </html>

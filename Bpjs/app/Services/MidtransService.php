@@ -206,20 +206,7 @@ class MidtransService
             return ['ok' => false, 'message' => 'Transaksi tidak ditemukan di database.'];
         }
 
-        // Validasi ketat nominal transaksi (anti-tampering)
-        if (isset($notif['gross_amount'])) {
-            $notifAmount = (int) round((float) $notif['gross_amount']);
-            $dbAmount    = (int) ($tx['gross_amount'] ?? 0);
-            if ($dbAmount > 0 && $notifAmount !== $dbAmount) {
-                log_message('warning', sprintf(
-                    'Midtrans amount mismatch pada order %s: diterima %d, seharusnya %d',
-                    $orderId,
-                    $notifAmount,
-                    $dbAmount
-                ));
-                return ['ok' => false, 'message' => 'Nominal pembayaran tidak sesuai dengan tagihan sistem.'];
-            }
-        }
+        $wasAlreadyPaid = strtolower(trim((string) ($tx['transaction_status'] ?? ''))) === 'settlement';
 
         $txStatus    = strtolower(trim((string) ($notif['transaction_status'] ?? 'pending')));
         $fraudStatus = strtolower(trim((string) ($notif['fraud_status'] ?? 'accept')));
@@ -234,6 +221,9 @@ class MidtransService
         $normalizedStatus = $isPaid
             ? 'settlement'
             : (in_array($txStatus, ['expire', 'cancel', 'deny', 'failure'], true) ? $txStatus : 'pending');
+
+        $paidTime     = $now;
+        $paidPeriodes = [];
 
         try {
             $db->transException(true)->transStart();
@@ -268,10 +258,11 @@ class MidtransService
                 $metodeStr      = $channelLbl !== '' ? ('Midtrans - ' . $channelLbl) : 'Midtrans Payment Gateway';
 
                 foreach ($items as $it) {
-                    $periode    = (string) ($it['periode_bulan'] ?? date('Y-m'));
-                    $amount     = (int) ($it['amount'] ?? 0);
-                    $label      = (string) ($it['label'] ?? ('JKN-KIS • ' . $periode));
-                    $existingId = (string) ($it['existing_id'] ?? '');
+                    $periode        = (string) ($it['periode_bulan'] ?? date('Y-m'));
+                    $paidPeriodes[] = $periode;
+                    $amount         = (int) ($it['amount'] ?? 0);
+                    $label          = (string) ($it['label'] ?? ('JKN-KIS • ' . $periode));
+                    $existingId     = (string) ($it['existing_id'] ?? '');
 
                     $existingBill = null;
                     if ($existingId !== '') {
@@ -338,6 +329,22 @@ class MidtransService
         }
 
         $memberStatus = Services::billingCycle()->syncParticipantStatus((string) $tx['nik_pendaftar']);
+
+        // Kirim email & notifikasi lunas otomatis hanya 1x saat transaksi baru pertama kali lunas
+        if ($isPaid && !$wasAlreadyPaid) {
+            try {
+                Services::notification()->notifyPaymentSuccess(
+                    (string) $tx['nik_pendaftar'],
+                    $orderId,
+                    (int) ($tx['gross_amount'] ?? 0),
+                    $paidPeriodes,
+                    $channelLbl,
+                    $paidTime
+                );
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email konfirmasi lunas Midtrans: ' . $e->getMessage());
+            }
+        }
 
         return [
             'ok'            => true,

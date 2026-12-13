@@ -69,17 +69,17 @@ class AdminVerifikasi extends BaseController
 
         $daftar = [];
         foreach ($pendaftarRows as $row) {
-            $nik                        = (string) $row['nik_pendaftar'];
-            $summary                    = $billing->getParticipantBillingSummary($nik);
-            $row['verifikasi']          = $verifMap[$nik] ?? null;
-            $row['pembayaran']          = $summary['tagihan_prioritas'];
-            $row['is_aktif']            = $summary['is_aktif'];
-            $row['is_menunggak']        = $summary['is_menunggak'];
-            $row['is_masa_tunggu']      = $summary['is_masa_tunggu'];
-            $row['tgl_bisa_bayar']      = $summary['tgl_bisa_bayar'];
-            $row['lunas_sampai_label']  = $summary['lunas_sampai_label'];
-            $row['cetak']               = $cetakMap[$nik] ?? null;
-            $daftar[]                   = $row;
+            $nik                       = (string) $row['nik_pendaftar'];
+            $summary                   = $billing->getParticipantBillingSummary($nik);
+            $row['verifikasi']         = $verifMap[$nik] ?? null;
+            $row['pembayaran']         = $summary['tagihan_prioritas'];
+            $row['is_aktif']           = $summary['is_aktif'];
+            $row['is_menunggak']       = $summary['is_menunggak'];
+            $row['is_masa_tunggu']     = $summary['is_masa_tunggu'];
+            $row['tgl_bisa_bayar']     = $summary['tgl_bisa_bayar'];
+            $row['lunas_sampai_label'] = $summary['lunas_sampai_label'];
+            $row['cetak']              = $cetakMap[$nik] ?? null;
+            $daftar[]                  = $row;
         }
 
         $verifikators = $db->table('petugas')->where('peran_petugas', 'verifikator')->get()->getResultArray();
@@ -148,6 +148,10 @@ class AdminVerifikasi extends BaseController
             'Memverifikasi pendaftaran NIK ' . $nik . ' dengan status: ' . strtoupper($status)
         );
 
+        // Kirim notifikasi email otomatis ke peserta
+        $emailSent = Services::notification()->notifyKycResult($nik, $status, $catatan, $bill);
+        $mailNote  = $emailSent ? ' Email pemberitahuan otomatis telah dikirim ke peserta.' : '';
+
         if ($status === 'diterima') {
             $tglBayarLbl = !empty($bill['tgl_bisa_bayar'])
                 ? date('d M Y', strtotime((string) $bill['tgl_bisa_bayar']))
@@ -155,11 +159,11 @@ class AdminVerifikasi extends BaseController
 
             return redirect()->to('/admin/verifikasi')->with(
                 'success',
-                'Berkas diterima! Tagihan pertama diterbitkan sesuai masa tunggu resmi H+14 (dapat dibayar peserta mulai ' . $tglBayarLbl . ' melalui Payment Gateway).'
+                'Berkas diterima! Tagihan pertama diterbitkan sesuai masa tunggu resmi H+14 (mulai ' . $tglBayarLbl . ').' . $mailNote
             );
         }
 
-        return redirect()->to('/admin/verifikasi')->with('success', 'Keputusan penolakan verifikasi berhasil disimpan.');
+        return redirect()->to('/admin/verifikasi')->with('success', 'Keputusan penolakan verifikasi berhasil disimpan.' . $mailNote);
     }
 
     public function prosesCetak()
@@ -182,8 +186,9 @@ class AdminVerifikasi extends BaseController
         }
 
         /** @var BaseConnection $db */
-        $db  = Database::connect();
-        $nik = trim((string) $this->request->getPost('nik_pendaftar'));
+        $db     = Database::connect();
+        $nik    = trim((string) $this->request->getPost('nik_pendaftar'));
+        $status = (string) $this->request->getPost('status_cetak');
 
         if ($db->tableExists('pembayaran_iuran')) {
             $summary = Services::billingCycle()->getParticipantBillingSummary($nik);
@@ -198,13 +203,16 @@ class AdminVerifikasi extends BaseController
                 'nik_pendaftar'       => $nik,
                 'id_petugas_pencetak' => trim((string) $this->request->getPost('id_petugas_pencetak')),
                 'tgl_cetak'           => date('Y-m-d'),
-                'status_cetak'        => $this->request->getPost('status_cetak'),
+                'status_cetak'        => $status,
             ]);
         } catch (\Throwable $e) {
             return redirect()->to('/admin/verifikasi')->with('error', 'Gagal memproses cetak kartu: ' . $e->getMessage());
         }
 
-        return redirect()->to('/admin/verifikasi')->with('success', 'Data pencetakan kartu KIS berhasil dicatat!');
+        $emailSent = Services::notification()->notifyCardStatus($nik, $status);
+        $mailNote  = $emailSent ? ' Email pembaruan status kartu dikirim ke peserta.' : '';
+
+        return redirect()->to('/admin/verifikasi')->with('success', 'Data pencetakan kartu KIS berhasil dicatat!' . $mailNote);
     }
 
     public function updateStatusCetak(string $idCetak)
@@ -222,11 +230,19 @@ class AdminVerifikasi extends BaseController
         }
 
         /** @var BaseConnection $db */
-        $db = Database::connect();
+        $db  = Database::connect();
+        $row = $db->table('pencetakan_kartu')->where('id_cetak', $idCetak)->get()->getRowArray();
+
         $db->table('pencetakan_kartu')
             ->where('id_cetak', $idCetak)
             ->update(['status_cetak' => $status]);
 
-        return redirect()->to('/admin/verifikasi')->with('success', 'Status pengiriman/cetak kartu berhasil diperbarui!');
+        $mailNote = '';
+        if (!empty($row['nik_pendaftar'])) {
+            $emailSent = Services::notification()->notifyCardStatus((string) $row['nik_pendaftar'], $status);
+            $mailNote  = $emailSent ? ' Email pemberitahuan dikirim ke peserta.' : '';
+        }
+
+        return redirect()->to('/admin/verifikasi')->with('success', 'Status pengiriman/cetak kartu berhasil diperbarui!' . $mailNote);
     }
 }

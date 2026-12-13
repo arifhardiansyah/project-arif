@@ -107,7 +107,6 @@ class DashboardController extends BaseController
                 $byrRt = (string) ($rt['tgl_bayar'] ?? '');
                 if ($stRt === 'lunas' && $perRt !== '' && $byrRt !== '') {
                     $paidYm = substr($byrRt, 0, 7);
-                    // Jika dibayar setelah bulan tagihan berakhir (reaktivasi dari nonaktif menunggak)
                     if ($paidYm > $perRt) {
                         $untilTs = strtotime(date('Y-m-d', strtotime($byrRt)) . ' +45 days');
                         if ($untilTs >= $todayTs) {
@@ -291,10 +290,11 @@ class DashboardController extends BaseController
             return redirect()->to('/dashboard/profil')->with('success', 'Foto profil berhasil dihapus.');
         }
 
-        $namaLengkap  = trim((string) $this->request->getPost('nama_lengkap'));
-        $passLama     = (string) $this->request->getPost('password_lama');
-        $passBaru     = (string) $this->request->getPost('password_baru');
-        $konfPassBaru = (string) $this->request->getPost('konfirmasi_password');
+        $namaLengkap     = trim((string) $this->request->getPost('nama_lengkap'));
+        $passLama        = (string) $this->request->getPost('password_lama');
+        $passBaru        = (string) $this->request->getPost('password_baru');
+        $konfPassBaru    = (string) $this->request->getPost('konfirmasi_password');
+        $passwordChanged = false;
 
         if (strlen($namaLengkap) < 3) {
             return redirect()->to('/dashboard/profil')->with('error', 'Nama lengkap minimal 3 karakter.');
@@ -313,6 +313,7 @@ class DashboardController extends BaseController
                 return redirect()->to('/dashboard/profil')->with('error', 'Konfirmasi kata sandi baru tidak cocok.');
             }
             $updateData['password'] = password_hash($passBaru, PASSWORD_DEFAULT);
+            $passwordChanged        = true;
         }
 
         $fileFoto = $this->request->getFile('foto_profil');
@@ -366,7 +367,26 @@ class DashboardController extends BaseController
                 ->update(['nama_pendaftar' => strtolower($namaLengkap)]);
         }
 
-        return redirect()->to('/dashboard/profil')->with('success', 'Profil dan foto akun Anda berhasil diperbarui.');
+        $mailNote = '';
+        if ($passwordChanged) {
+            try {
+                $sent = Services::notification()->notifyPasswordChanged(
+                    $userId,
+                    (string) ($user['nik'] ?? ''),
+                    $namaLengkap,
+                    (string) ($user['email'] ?? ''),
+                    strtolower((string) ($user['role'] ?? 'user')),
+                    'profil'
+                );
+                if ($sent) {
+                    $mailNote = ' Email konfirmasi perubahan kata sandi telah dikirim.';
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email ubah sandi profil peserta: ' . $e->getMessage());
+            }
+        }
+
+        return redirect()->to('/dashboard/profil')->with('success', 'Profil dan foto akun Anda berhasil diperbarui.' . $mailNote);
     }
 
     public function pendaftaranJkn()
@@ -494,7 +514,9 @@ class DashboardController extends BaseController
 
         $idAlamat    = 'al' . bin2hex(random_bytes(4));
         $idDetailTk1 = 'df' . bin2hex(random_bytes(4));
+        $kodeFktp    = trim((string) $this->request->getPost('kode_faskes_tk1'));
         $kodeGigi    = trim((string) $this->request->getPost('kode_faskes_gigi'));
+        $kelasRawat  = trim((string) $this->request->getPost('kelas_rawat'));
         $today       = date('Y-m-d');
 
         try {
@@ -522,7 +544,7 @@ class DashboardController extends BaseController
                 'email'               => strtolower(trim((string) $user['email'])),
                 'jenis_pekerja'       => $this->request->getPost('jenis_pekerja'),
                 'tgl_daftar'          => $today,
-                'kelas_rawat'         => $this->request->getPost('kelas_rawat'),
+                'kelas_rawat'         => $kelasRawat,
             ];
 
             if ($hasCabangTable && $hasCabangCol && $kodeCabang !== '') {
@@ -543,7 +565,7 @@ class DashboardController extends BaseController
             $db->table('detail_faskes_peserta')->insert([
                 'id_detail'   => $idDetailTk1,
                 'nik_peserta' => $nik,
-                'kode_faskes' => $this->request->getPost('kode_faskes_tk1'),
+                'kode_faskes' => $kodeFktp,
                 'tgl_mulai'   => $today,
                 'tgl_selesai' => null,
             ]);
@@ -571,9 +593,28 @@ class DashboardController extends BaseController
             return redirect()->back()->withInput()->with('error', 'Gagal menyimpan pengajuan pendaftaran: ' . $e->getMessage());
         }
 
+        // Kirim email tanda terima pendaftaran / pengajuan ulang & notifikasi ke petugas cabang
+        $fktpRow        = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeFktp)->get()->getRowArray();
+        $fktpNama       = ucwords((string) ($fktpRow['nama_faskes'] ?? $kodeFktp));
+        $isResubmission = (bool) $session->get('jkn_is_resubmission');
+        $session->remove('jkn_is_resubmission');
+
+        try {
+            Services::notification()->notifyRegistrationSubmitted(
+                $nik,
+                $noKartu,
+                $kelasRawat,
+                $fktpNama,
+                $kodeCabang,
+                $isResubmission
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email tanda terima pendaftaran JKN: ' . $e->getMessage());
+        }
+
         return redirect()->to('/dashboard/pendaftaran-jkn')->with(
             'success',
-            'Pengajuan pendaftaran JKN berhasil dikirim ke Kantor Cabang pilihan Anda! Menunggu pemeriksaan berkas oleh Petugas Administrasi.'
+            'Pengajuan pendaftaran JKN berhasil dikirim ke Kantor Cabang pilihan Anda! Tanda terima telah dikirim ke email terdaftar.'
         );
     }
 
@@ -612,6 +653,8 @@ class DashboardController extends BaseController
         } catch (\Throwable $e) {
             return redirect()->to('/dashboard/pendaftaran-jkn')->with('error', 'Gagal mereset pengajuan: ' . $e->getMessage());
         }
+
+        session()->set('jkn_is_resubmission', true);
 
         return redirect()->to('/dashboard/pendaftaran-jkn')->with('success', 'Silakan perbaiki dan kirim ulang formulir pendaftaran Anda.');
     }
@@ -699,6 +742,18 @@ class DashboardController extends BaseController
             return redirect()->to('/dashboard/pendaftaran-jkn')->with('error', 'Anda belum terdaftar sebagai peserta JKN.');
         }
 
+        $oldHp          = trim((string) ($pendaftar['no_hp'] ?? ''));
+        $oldStatusNikah = strtolower(trim((string) ($pendaftar['status_pernikahan'] ?? '')));
+        $oldCabang      = strtoupper(trim((string) ($pendaftar['kode_cabang'] ?? '')));
+        $oldAlamatJalan = strtolower(trim((string) ($state['alamat_aktif']['alamat_jalan'] ?? '')));
+        $oldRtRw        = trim((string) ($state['alamat_aktif']['rt_rw'] ?? ''));
+        $oldKel         = trim((string) ($state['alamat_aktif']['kode_kelurahan'] ?? ''));
+
+        $newHp          = trim((string) $this->request->getPost('no_hp'));
+        $newStatusNikah = strtolower(trim((string) $this->request->getPost('status_pernikahan')));
+        $newAlamatJalan = strtolower(trim((string) $this->request->getPost('alamat_jalan')));
+        $newRtRw        = trim((string) $this->request->getPost('rt_rw'));
+
         $kelasLama      = trim((string) ($pendaftar['kelas_rawat'] ?? ''));
         $kelasBaru      = trim((string) $this->request->getPost('kelas_rawat'));
         $kodeKelBaru    = trim((string) $this->request->getPost('kode_kelurahan'));
@@ -706,15 +761,15 @@ class DashboardController extends BaseController
         $kodeGigiBaru   = trim((string) $this->request->getPost('kode_faskes_gigi'));
 
         // Cek apakah peserta berpindah Kabupaten/Kota (pengecualian resmi pindah FKTP < 3 bulan)
-        $kabLama = (string) ($state['alamat_aktif']['kode_kab_kota'] ?? '');
+        $kabLama    = (string) ($state['alamat_aktif']['kode_kab_kota'] ?? '');
         $kabBaruRow = $db->table('kelurahan kel')
             ->select('kec.kode_kab_kota')
             ->join('kecamatan kec', 'kec.kode_kecamatan = kel.kode_kecamatan', 'inner')
             ->where('kel.kode_kelurahan', $kodeKelBaru)
             ->get()
             ->getRowArray();
-        $kabBaru           = (string) ($kabBaruRow['kode_kab_kota'] ?? '');
-        $isPindahDomisili  = ($kabLama !== '' && $kabBaru !== '' && $kabLama !== $kabBaru);
+        $kabBaru          = (string) ($kabBaruRow['kode_kab_kota'] ?? '');
+        $isPindahDomisili = ($kabLama !== '' && $kabBaru !== '' && $kabLama !== $kabBaru);
 
         // 1. Validasi Aturan Resmi Ubah Kelas Perawatan
         $kelasRowNew = null;
@@ -774,20 +829,25 @@ class DashboardController extends BaseController
         }
 
         $updatePendaftar = [
-            'no_hp'             => trim((string) $this->request->getPost('no_hp')),
-            'status_pernikahan' => $this->request->getPost('status_pernikahan'),
+            'no_hp'             => $newHp,
+            'status_pernikahan' => $newStatusNikah,
         ];
 
         if ($kelasRowNew) {
             $updatePendaftar['kelas_rawat'] = $kelasBaru;
         }
 
-        $kodeCabang = strtoupper(trim((string) $this->request->getPost('kode_cabang')));
+        $kodeCabang       = strtoupper(trim((string) $this->request->getPost('kode_cabang')));
+        $newCabangApplied = '';
         if ($kodeCabang !== '' && $db->tableExists('kantor_cabang') && $db->fieldExists('kode_cabang', 'pendaftar')) {
             if ($db->table('kantor_cabang')->where('kode_cabang', $kodeCabang)->countAllResults() > 0) {
                 $updatePendaftar['kode_cabang'] = $kodeCabang;
+                $newCabangApplied               = $kodeCabang;
             }
         }
+
+        $fktpChanged = false;
+        $gigiChanged = false;
 
         try {
             $db->transException(true)->transStart();
@@ -812,13 +872,14 @@ class DashboardController extends BaseController
 
             if ($alamatRow) {
                 $db->table('alamat_peserta')->where('id_alamat', $alamatRow['id_alamat'])->update([
-                    'alamat_jalan'   => strtolower(trim((string) $this->request->getPost('alamat_jalan'))),
-                    'rt_rw'          => trim((string) $this->request->getPost('rt_rw')),
+                    'alamat_jalan'   => $newAlamatJalan,
+                    'rt_rw'          => $newRtRw,
                     'kode_kelurahan' => $kodeKelBaru,
                 ]);
             }
 
             if ($kodeFaskesBaru !== '' && (!$faskesLama || (string) $faskesLama['kode_faskes'] !== $kodeFaskesBaru)) {
+                $fktpChanged = true;
                 if ($faskesLama) {
                     $db->table('detail_faskes_peserta')
                         ->where('id_detail', $faskesLama['id_detail'])
@@ -844,11 +905,13 @@ class DashboardController extends BaseController
 
             if ($kodeGigiBaru === '') {
                 if ($gigiLama) {
+                    $gigiChanged = true;
                     $db->table('detail_faskes_peserta')
                         ->where('id_detail', $gigiLama['id_detail'])
                         ->update(['tgl_selesai' => date('Y-m-d')]);
                 }
             } elseif (!$gigiLama || (string) $gigiLama['kode_faskes'] !== $kodeGigiBaru) {
+                $gigiChanged = true;
                 if ($gigiLama) {
                     $db->table('detail_faskes_peserta')
                         ->where('id_detail', $gigiLama['id_detail'])
@@ -866,6 +929,45 @@ class DashboardController extends BaseController
             $db->transComplete();
         } catch (\Throwable $e) {
             return redirect()->back()->withInput()->with('error', 'Gagal memperbarui data peserta: ' . $e->getMessage());
+        }
+
+        // Susun ringkasan bidang yang benar-benar berubah lalu kirim email konfirmasi arsip
+        $changes = [];
+        if ($newHp !== $oldHp) {
+            $changes['Nomor HP'] = $newHp;
+        }
+        if ($newStatusNikah !== $oldStatusNikah) {
+            $changes['Status Pernikahan'] = ucwords($newStatusNikah);
+        }
+        if ($kelasRowNew) {
+            $changes['Kelas Perawatan'] = 'Kelas ' . strtoupper($kelasLama) . ' → Kelas ' . strtoupper($kelasBaru);
+        }
+        if ($newCabangApplied !== '' && $newCabangApplied !== $oldCabang) {
+            $cbRow = $db->table('kantor_cabang')->select('nama_cabang')->where('kode_cabang', $newCabangApplied)->get()->getRowArray();
+            $changes['Kantor Cabang'] = (string) ($cbRow['nama_cabang'] ?? $newCabangApplied);
+        }
+        if ($newAlamatJalan !== $oldAlamatJalan || $newRtRw !== $oldRtRw || $kodeKelBaru !== $oldKel) {
+            $changes['Alamat Domisili'] = ucwords($newAlamatJalan) . ' RT/RW ' . $newRtRw;
+        }
+        if ($fktpChanged) {
+            $fkRow = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeFaskesBaru)->get()->getRowArray();
+            $changes['FKTP Umum'] = ucwords((string) ($fkRow['nama_faskes'] ?? $kodeFaskesBaru));
+        }
+        if ($gigiChanged) {
+            if ($kodeGigiBaru === '') {
+                $changes['Faskes Dokter Gigi'] = 'Tidak Dipilih / Dihapus';
+            } else {
+                $ggRow = $db->table('faskes')->select('nama_faskes')->where('kode_faskes', $kodeGigiBaru)->get()->getRowArray();
+                $changes['Faskes Dokter Gigi'] = ucwords((string) ($ggRow['nama_faskes'] ?? $kodeGigiBaru));
+            }
+        }
+
+        if (!empty($changes)) {
+            try {
+                Services::notification()->notifyParticipantDataUpdated($nik, $changes);
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal kirim email konfirmasi perubahan data peserta: ' . $e->getMessage());
+            }
         }
 
         return redirect()->to('/dashboard/ubah-data')->with('success', 'Perubahan data kepesertaan JKN berhasil disimpan dan disinkronkan ke Kartu KIS!');
@@ -1099,9 +1201,23 @@ class DashboardController extends BaseController
             'created_at'     => date('Y-m-d H:i:s'),
         ]);
 
+        // Kirim bukti tiket antrean ke email peserta
+        try {
+            Services::notification()->notifyAntreanTicket(
+                $nik,
+                $nomorAntrean,
+                $namaFaskes,
+                $poli,
+                $tgl,
+                $keluhan
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email tiket antrean FKTP: ' . $e->getMessage());
+        }
+
         return redirect()->to('/dashboard/antrean')->with(
             'success',
-            'Nomor antrean ' . $nomorAntrean . ' (' . $kodeBooking . ') di ' . $namaFaskes . ' berhasil diterbitkan!'
+            'Nomor antrean ' . $nomorAntrean . ' (' . $kodeBooking . ') di ' . $namaFaskes . ' berhasil diterbitkan! Bukti tiket juga telah dikirim ke email Anda.'
         );
     }
 

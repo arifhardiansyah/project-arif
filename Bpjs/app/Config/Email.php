@@ -6,8 +6,9 @@ use CodeIgniter\Config\BaseConfig;
 
 class Email extends BaseConfig
 {
+    // Nilai fromEmail, SMTPUser, dan SMTPPass diisi otomatis dari Bpjs\.env
     public string $fromEmail  = '';
-    public string $fromName   = 'Portal BPJS Kesehatan';
+    public string $fromName   = 'BPJS Kesehatan';
     public string $recipients = '';
 
     public string $userAgent      = 'CodeIgniter';
@@ -16,12 +17,11 @@ class Email extends BaseConfig
     public string $SMTPHost       = 'smtp.gmail.com';
     public string $SMTPAuthMethod = 'login';
 
-    // Nilai diisi otomatis dari file Bpjs\.env
     public string $SMTPUser       = '';
     public string $SMTPPass       = '';
 
     public int $SMTPPort          = 587;
-    public int $SMTPTimeout       = 10;
+    public int $SMTPTimeout       = 15;
     public bool $SMTPKeepAlive    = false;
     public string $SMTPCrypto     = 'tls';
     public bool $wordWrap         = true;

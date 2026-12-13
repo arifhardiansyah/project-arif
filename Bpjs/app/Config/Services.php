@@ -9,6 +9,7 @@ use App\Services\MidtransService;
 use App\Services\PageBannerService;
 use App\Services\PetugasOperationalService;
 use CodeIgniter\Config\BaseService;
+use App\Services\NotificationService;
 
 class Services extends BaseService
 {
@@ -58,5 +59,14 @@ class Services extends BaseService
         }
 
         return new MidtransService(Database::connect());
+    }
+  
+    public static function notification(bool $getShared = true): NotificationService
+    {
+        if ($getShared) {
+            return static::getSharedInstance('notification');
+        }
+
+        return new NotificationService(Database::connect());
     }
 }

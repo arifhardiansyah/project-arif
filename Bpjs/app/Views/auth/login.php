@@ -15,10 +15,10 @@
                         </div>
 
                         <?php if (session()->getFlashdata('error')): ?>
-                            <div class="alert alert-danger py-2 small"><?= esc(session()->getFlashdata('error')) ?></div>
+                            <div class="alert alert-danger py-2 small"><?= esc((string) session()->getFlashdata('error')) ?></div>
                         <?php endif; ?>
                         <?php if (session()->getFlashdata('success')): ?>
-                            <div class="alert alert-success py-2 small"><?= esc(session()->getFlashdata('success')) ?></div>
+                            <div class="alert alert-success py-2 small"><?= esc((string) session()->getFlashdata('success')) ?></div>
                         <?php elseif (service('request')->getGet('logout') === '1'): ?>
                             <div class="alert alert-success py-2 small">Anda telah keluar dari sistem.</div>
                         <?php endif; ?>
@@ -27,13 +27,16 @@
                             <?= csrf_field() ?>
 
                             <div class="mb-3">
-                                <label class="form-label fw-medium small text-secondary">NIK / Email</label>
-                                <input type="text" name="identitas" class="form-control rounded-3" placeholder="Masukkan NIK atau Email terdaftar" value="<?= esc(old('identitas') ?: set_value('identitas')) ?>" required>
+                                <label for="loginIdentitas" class="form-label fw-medium small text-secondary">NIK / Email</label>
+                                <input id="loginIdentitas" type="text" name="identitas" class="form-control rounded-3" placeholder="Masukkan NIK atau Email terdaftar" value="<?= esc(old('identitas') ?: set_value('identitas')) ?>" required>
                             </div>
 
                             <div class="mb-4">
-                                <label class="form-label fw-medium small text-secondary">Kata Sandi</label>
-                                <input type="password" name="password" class="form-control rounded-3" placeholder="Kata sandi akun" required>
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label for="loginPassword" class="form-label fw-medium small text-secondary mb-0">Kata Sandi</label>
+                                    <a href="<?= base_url('lupa-password') ?>" class="text-decoration-none small fw-semibold text-primary">Lupa kata sandi?</a>
+                                </div>
+                                <input id="loginPassword" type="password" name="password" class="form-control rounded-3" placeholder="Kata sandi akun" required>
                             </div>
 
                             <button type="submit" class="btn btn-primary-custom w-100 py-3 shadow-sm">Masuk</button>

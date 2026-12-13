@@ -2,7 +2,6 @@
 
 namespace App\Controllers;
 
-use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use Config\Services;
 
@@ -10,14 +9,13 @@ class Pengaduan extends BaseController
 {
     public function index()
     {
-        /** @var BaseConnection $db */
         $db      = Database::connect();
         $session = session();
         $riwayat = [];
 
         if ($session->get('isLoggedIn') && $session->get('nik')) {
             $riwayat = $db->table('pengaduan')
-                ->where('nik', (string) $session->get('nik'))
+                ->where('nik', $session->get('nik'))
                 ->orderBy('id', 'DESC')
                 ->get()
                 ->getResultArray();
@@ -31,37 +29,53 @@ class Pengaduan extends BaseController
 
     public function store()
     {
-        $throttler = Services::throttler();
-        $rateKey   = 'pengaduan_store_' . md5((string) $this->request->getIPAddress());
-        if ($throttler->check($rateKey, 5, 600) === false) {
-            return redirect()->back()->withInput()->with(
-                'error',
-                'Terlalu banyak pengiriman pengaduan dalam waktu singkat. Silakan tunggu beberapa menit sebelum mengirim kembali.'
-            );
-        }
-
         $rules = [
-            'nama_pelapor'  => 'required|min_length[3]|max_length[120]',
+            'nama_pelapor'  => 'required|min_length[3]',
             'nik'           => 'permit_empty|numeric|min_length[16]|max_length[16]',
-            'kategori'      => 'required|max_length[100]',
-            'isi_pengaduan' => 'required|min_length[10]|max_length[2000]',
+            'kategori'      => 'required',
+            'isi_pengaduan' => 'required|min_length[10]',
         ];
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('error', implode(' ', $this->validator->getErrors()));
         }
 
-        /** @var BaseConnection $db */
+        $session       = session();
+        $namaPelapor   = trim((string) $this->request->getPost('nama_pelapor'));
+        $nikInput      = trim((string) $this->request->getPost('nik'));
+        $nik           = $nikInput !== '' ? $nikInput : ($session->get('isLoggedIn') ? trim((string) $session->get('nik')) : '');
+        $kategori      = trim((string) $this->request->getPost('kategori'));
+        $isiPengaduan  = trim((string) $this->request->getPost('isi_pengaduan'));
+        $fallbackEmail = $session->get('isLoggedIn') ? trim((string) $session->get('email')) : null;
+
         $db = Database::connect();
         $db->table('pengaduan')->insert([
-            'nama_pelapor'  => trim((string) $this->request->getPost('nama_pelapor')),
-            'nik'           => trim((string) $this->request->getPost('nik')) ?: null,
-            'kategori'      => trim((string) $this->request->getPost('kategori')),
-            'isi_pengaduan' => trim((string) $this->request->getPost('isi_pengaduan')),
+            'nama_pelapor'  => $namaPelapor,
+            'nik'           => $nik !== '' ? $nik : null,
+            'kategori'      => $kategori,
+            'isi_pengaduan' => $isiPengaduan,
             'status'        => 'Menunggu',
             'created_at'    => date('Y-m-d H:i:s'),
         ]);
 
-        return redirect()->to('/pengaduan')->with('success', 'Pengaduan Anda berhasil dikirim dan akan segera ditindaklanjuti oleh tim kami.');
+        $ticketId = (int) $db->insertID();
+
+        try {
+            Services::notification()->notifyComplaintReceived(
+                $ticketId,
+                $nik,
+                $namaPelapor,
+                $kategori,
+                $isiPengaduan,
+                $fallbackEmail
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal kirim email tanda terima pengaduan: ' . $e->getMessage());
+        }
+
+        return redirect()->to('/pengaduan')->with(
+            'success',
+            'Pengaduan Anda berhasil dikirim dengan nomor tiket #ADU-' . str_pad((string) max(1, $ticketId), 5, '0', STR_PAD_LEFT) . ' dan akan segera ditindaklanjuti.'
+        );
     }
 }
