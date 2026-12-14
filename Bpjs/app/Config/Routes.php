@@ -9,6 +9,10 @@ $routes->get('sitemap.xml', 'Sitemap::index');
 // Webhook Resmi Real-Time Payment Gateway (Midtrans — dilindungi SHA-512 Signature)
 $routes->post('api/payment/webhook', 'PaymentController::webhook');
 
+// API Notifikasi Melayang Real-Time (Admin, Petugas, & Peserta)
+$routes->get('api/notifications/feed', 'NotificationController::feed');
+$routes->post('api/notifications/read-all', 'NotificationController::markAllRead');
+
 // Route Autentikasi Publik (Peserta & Petugas)
 $routes->get('login', 'AuthController::login');
 $routes->post('login', 'AuthController::attemptLogin');
@@ -26,6 +30,7 @@ $routes->get('captcha', 'AuthController::captcha');
 $routes->get('verify-otp', 'AuthController::verifyOtpForm');
 $routes->post('verify-otp', 'AuthController::attemptVerifyOtp');
 $routes->post('resend-otp', 'AuthController::resendOtp');
+
 // Route Lupa & Reset Kata Sandi via OTP Email
 $routes->get('lupa-password', 'ForgotPasswordController::index');
 $routes->post('lupa-password', 'ForgotPasswordController::sendOtp');
@@ -44,6 +49,14 @@ $routes->group('dashboard', ['filter' => 'auth'], static function ($routes) {
     $routes->post('ajukan-ulang', 'DashboardController::ajukanUlang');
     $routes->get('ubah-data', 'DashboardController::ubahData');
     $routes->post('ubah-data', 'DashboardController::updateDataPeserta');
+
+    // Route Anggota Keluarga (1 KK)
+    $routes->get('keluarga', 'KeluargaController::index');
+    $routes->post('keluarga/store', 'KeluargaController::store');
+    $routes->post('keluarga/update/(:segment)', 'KeluargaController::update/$1');
+    $routes->post('keluarga/delete/(:segment)', 'KeluargaController::delete/$1');
+    $routes->get('keluarga/kartu/(:segment)', 'KeluargaController::kartu/$1');
+
     $routes->get('riwayat', 'DashboardController::riwayat');
     $routes->get('iuran', 'DashboardController::iuranSaya');
     $routes->post('iuran/checkout', 'PaymentController::createSnap');
@@ -182,8 +195,4 @@ $routes->group('admin', ['filter' => 'admin'], static function ($routes) {
     $routes->post('informasi/regulasi/delete/(:num)', 'AdminInformasi::deleteRegulasi/$1');
     $routes->post('informasi/faq/store', 'AdminInformasi::storeFaq');
     $routes->post('informasi/faq/delete/(:num)', 'AdminInformasi::deleteFaq/$1');
-
-    // API Notifikasi Melayang Real-Time (Admin, Petugas, & Peserta)
-    $routes->get('api/notifications/feed', 'NotificationController::feed');
-    $routes->post('api/notifications/read-all', 'NotificationController::markAllRead');
 });

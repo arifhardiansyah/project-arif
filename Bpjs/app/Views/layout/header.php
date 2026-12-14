@@ -1,20 +1,24 @@
 <?php
-$session      = session();
-$isLoggedIn   = $session->get('isLoggedIn') === true && (int) $session->get('id') > 0;
-$navRole      = strtolower(trim((string) ($session->get('role') ?? 'user')));
-$navNamaRaw   = trim((string) ($session->get('nama_lengkap') ?? 'Pengguna'));
+$session       = session();
+$isLoggedIn    = $session->get('isLoggedIn') === true && (int) $session->get('id') > 0;
+$navRole       = strtolower(trim((string) ($session->get('role') ?? 'user')));
+$navNamaRaw    = trim((string) ($session->get('nama_lengkap') ?? 'Pengguna'));
 $navNamaTampil = $navNamaRaw !== '' ? $navNamaRaw : 'Pengguna';
-$navFotoFile  = basename((string) ($session->get('foto_profil') ?? ''));
-$navHasFoto   = $navFotoFile !== '' && is_file(FCPATH . 'uploads/profil/' . $navFotoFile);
-$navFotoUrl   = $navHasFoto ? base_url('uploads/profil/' . $navFotoFile) : '';
-$navUserInit  = strtoupper(mb_substr($navNamaTampil, 0, 1));
-$currentPath  = trim((string) uri_string(), '/');
+$navFotoFile   = basename((string) ($session->get('foto_profil') ?? ''));
+$navHasFoto    = $navFotoFile !== '' && is_file(FCPATH . 'uploads/profil/' . $navFotoFile);
+$navFotoUrl    = $navHasFoto ? base_url('uploads/profil/' . $navFotoFile) : '';
+$navUserInit   = strtoupper(mb_substr($navNamaTampil, 0, 1));
+$currentPath   = trim((string) uri_string(), '/');
+$curTab        = strtolower(trim((string) (service('request')->getGet('tab') ?? '')));
 
-$dashUrl = base_url('dashboard');
+$dashUrl   = base_url('dashboard');
+$profilUrl = base_url('dashboard/profil');
 if ($navRole === 'admin') {
-    $dashUrl = base_url('admin/dashboard');
+    $dashUrl   = base_url('admin/dashboard');
+    $profilUrl = base_url('admin/profil');
 } elseif ($navRole === 'petugas') {
-    $dashUrl = base_url('petugas/dashboard');
+    $dashUrl   = base_url('petugas/dashboard');
+    $profilUrl = base_url('petugas/profil');
 }
 
 $isJaminanActive = str_starts_with($currentPath, 'jaminan-kesehatan') || str_starts_with($currentPath, 'program');
@@ -28,6 +32,12 @@ $isPesertaPage  = ($currentPath === 'jaminan-kesehatan/peserta' || $currentPath 
 $isManfaatPage  = ($currentPath === 'jaminan-kesehatan/manfaat' || $currentPath === 'program/manfaat');
 $isIuranPage    = ($currentPath === 'jaminan-kesehatan/iuran' || $currentPath === 'program/iuran');
 $isProsedurPage = ($currentPath === 'jaminan-kesehatan/prosedur-pendaftaran');
+
+$isProfilMenuActive = ($currentPath === 'dashboard/profil' && $curTab !== 'inbox')
+    || $currentPath === 'admin/profil'
+    || $currentPath === 'petugas/profil';
+$isInboxMenuActive  = ($currentPath === 'dashboard/profil' && $curTab === 'inbox');
+$isDashMenuActive   = in_array($currentPath, ['dashboard', 'admin/dashboard', 'petugas/dashboard'], true);
 ?>
 <nav class="navbar navbar-expand-lg navbar-transparent sticky-top pt-3 pb-2 <?= $isLightHero ? 'light-hero-nav' : '' ?> <?= $isSolidHeader ? 'solid-top-nav' : '' ?>" aria-label="Navigasi Utama Portal BPJS Kesehatan">
     <div class="container-fluid px-4 pe-lg-5">
@@ -117,7 +127,7 @@ $isProsedurPage = ($currentPath === 'jaminan-kesehatan/prosedur-pendaftaran');
                     </ul>
                 </div>
 
-                <!-- Ikon Profil -->
+                <!-- Ikon Profil (Minimalis seperti menu dashboard/profil) -->
                 <?php if ($isLoggedIn): ?>
                 <div class="dropdown position-relative flex-shrink-0">
                     <a href="#" class="d-flex align-items-center text-decoration-none" id="profileDropdown" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
@@ -130,33 +140,59 @@ $isProsedurPage = ($currentPath === 'jaminan-kesehatan/prosedur-pendaftaran');
                         <?php endif; ?>
                     </a>
 
-                    <div class="dropdown-menu dropdown-menu-end bpjs-profile-dropdown border-0 rounded-4 p-4 mt-2 bg-white" style="min-width: 280px;">
-                        <div class="text-center mb-3">
-                            <?php if ($navHasFoto): ?>
-                                <img src="<?= esc($navFotoUrl) ?>" alt="Foto Profil" class="rounded-circle shadow-sm border border-2 border-primary border-opacity-25 mb-2" style="width: 68px; height: 68px; object-fit: cover;">
-                            <?php else: ?>
-                                <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-inline-flex align-items-center justify-content-center fw-bold mb-2" style="width: 68px; height: 68px; font-size: 1.75rem;">
+                    <div class="dropdown-menu dropdown-menu-end bpjs-profile-dropdown mt-2">
+                        <!-- Header Ringkas Pengguna -->
+                        <div class="bpjs-pm-head">
+                            <div class="bpjs-pm-avatar">
+                                <?php if ($navHasFoto): ?>
+                                    <img src="<?= esc($navFotoUrl) ?>" alt="Foto Profil">
+                                <?php else: ?>
                                     <?= esc($navUserInit) ?>
-                                </div>
-                            <?php endif; ?>
-                            <h6 class="fw-bold text-dark mb-0"><?= esc($navNamaTampil) ?></h6>
-                            <small class="text-muted"><?= esc((string) ($session->get('email') ?? '-')) ?></small>
-                            <div class="mt-1">
-                                <span class="badge bg-primary bg-opacity-10 text-primary text-uppercase"><?= esc($navRole ?: 'user') ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="overflow-hidden">
+                                <h6 class="bpjs-pm-name text-truncate mb-0"><?= esc($navNamaTampil) ?></h6>
+                                <div class="bpjs-pm-email text-truncate notranslate"><?= esc((string) ($session->get('email') ?? '-')) ?></div>
                             </div>
                         </div>
-                        <hr class="dropdown-divider opacity-25 my-3">
-                        <div class="d-grid gap-2">
+
+                        <hr class="bpjs-pm-divider">
+
+                        <!-- Daftar Menu Minimalis -->
+                        <div class="bpjs-pm-list">
+                            <a class="bpjs-pm-item <?= $isProfilMenuActive ? 'active' : '' ?>" href="<?= $profilUrl ?>">
+                                <span class="bpjs-pm-left">
+                                    <i class="bi bi-person" aria-hidden="true"></i>
+                                    <span data-lang-id="Profil Saya" data-lang-en="My Profile">Profil Saya</span>
+                                </span>
+                                <i class="bi bi-chevron-right bpjs-pm-chev" aria-hidden="true"></i>
+                            </a>
+
                             <?php if ($navRole === 'user'): ?>
-                                <a class="btn btn-primary btn-sm rounded-pill fw-semibold" href="<?= base_url('dashboard/profil') ?>">
-                                    <i class="bi bi-person-circle me-1"></i> Profil Saya
+                                <a class="bpjs-pm-item <?= $isInboxMenuActive ? 'active' : '' ?>" href="<?= base_url('dashboard/profil?tab=inbox') ?>">
+                                    <span class="bpjs-pm-left">
+                                        <i class="bi bi-inbox" aria-hidden="true"></i>
+                                        <span data-lang-id="Kotak Masuk" data-lang-en="Inbox">Kotak Masuk</span>
+                                    </span>
+                                    <i class="bi bi-chevron-right bpjs-pm-chev" aria-hidden="true"></i>
                                 </a>
                             <?php endif; ?>
-                            <a class="btn btn-outline-primary btn-sm rounded-pill fw-semibold" href="<?= $dashUrl ?>">
-                                <i class="bi bi-speedometer2 me-1"></i> Buka Dashboard
+
+                            <a class="bpjs-pm-item <?= $isDashMenuActive ? 'active' : '' ?>" href="<?= $dashUrl ?>">
+                                <span class="bpjs-pm-left">
+                                    <i class="bi bi-speedometer2" aria-hidden="true"></i>
+                                    <span data-lang-id="Buka Dashboard" data-lang-en="Open Dashboard">Buka Dashboard</span>
+                                </span>
+                                <i class="bi bi-chevron-right bpjs-pm-chev" aria-hidden="true"></i>
                             </a>
-                            <a class="btn btn-outline-danger btn-sm rounded-pill fw-semibold" href="<?= base_url('logout') ?>">
-                                <i class="bi bi-box-arrow-right me-1"></i> Keluar
+
+                            <hr class="bpjs-pm-divider my-1">
+
+                            <a class="bpjs-pm-item bpjs-pm-logout" href="<?= base_url('logout') ?>">
+                                <span class="bpjs-pm-left">
+                                    <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                                    <span data-lang-id="Keluar" data-lang-en="Log Out">Keluar</span>
+                                </span>
                             </a>
                         </div>
                     </div>
@@ -292,8 +328,109 @@ ul.bpjs-dropdown-menu .dropdown-item.active {
     box-shadow: none !important;
 }
 
+/* 6. Dropdown Profil Minimalis (Selaras dengan Kartu Menu dashboard/profil) */
 .bpjs-profile-dropdown {
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16) !important;
+    min-width: 268px !important;
+    padding: 14px !important;
+    background: #ffffff !important;
+    border: 1px solid #e5edf5 !important;
+    border-radius: 16px !important;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12) !important;
+}
+.bpjs-pm-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 2px 4px 4px;
+}
+.bpjs-pm-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #e0ecff;
+    color: #0252ad;
+    font-weight: 700;
+    font-size: 0.95rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+.bpjs-pm-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.bpjs-pm-name {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.3;
+}
+.bpjs-pm-email {
+    font-size: 0.76rem;
+    color: #64748b;
+    line-height: 1.3;
+}
+.bpjs-pm-divider {
+    border: 0;
+    border-top: 1px solid #eef2f6;
+    margin: 10px 0;
+    opacity: 1;
+}
+.bpjs-pm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.bpjs-pm-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: #334155 !important;
+    font-size: 0.88rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+.bpjs-pm-item:hover {
+    background: #f4f7fb;
+    color: #0f172a !important;
+}
+.bpjs-pm-item.active {
+    background: #f1f5f9;
+    color: #0f172a !important;
+    font-weight: 600;
+}
+.bpjs-pm-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+}
+.bpjs-pm-left i {
+    font-size: 1.02rem;
+    color: #64748b;
+    width: 18px;
+    text-align: center;
+}
+.bpjs-pm-item.active .bpjs-pm-left i,
+.bpjs-pm-item:hover .bpjs-pm-left i {
+    color: #0252ad;
+}
+.bpjs-pm-chev {
+    font-size: 0.76rem;
+    color: #94a3b8;
+}
+.bpjs-pm-logout:hover {
+    background: #fef2f2;
+    color: #dc2626 !important;
+}
+.bpjs-pm-logout:hover .bpjs-pm-left i {
+    color: #dc2626;
 }
 
 @media (min-width: 992px) {

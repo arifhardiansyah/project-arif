@@ -60,6 +60,78 @@ class MidtransService
             : 'https://api.sandbox.midtrans.com/v2';
     }
 
+    /**
+     * Menandai otomatis transaksi pending yang umurnya sudah melewati 24 jam menjadi expire.
+     */
+    public function expireStalePendingTransactions(?string $nik = null): int
+    {
+        $db = $this->db();
+        if (!$db->tableExists('payment_transactions')) {
+            return 0;
+        }
+
+        $cutoff  = date('Y-m-d H:i:s', time() - 86400);
+        $now     = date('Y-m-d H:i:s');
+        $builder = $db->table('payment_transactions')
+            ->where('transaction_status', 'pending')
+            ->where('created_at <=', $cutoff);
+
+        if ($nik !== null && trim($nik) !== '') {
+            $builder->where('nik_pendaftar', trim($nik));
+        }
+
+        $builder->update([
+            'transaction_status' => 'expire',
+            'updated_at'         => $now,
+        ]);
+
+        return (int) $db->affectedRows();
+    }
+
+    /**
+     * Menyinkronkan transaksi pending milik peserta ke server Midtrans
+     * agar transaksi QRIS (15 menit) / VA (24 jam) yang sudah expired langsung bersih di localhost.
+     */
+    public function syncPendingForParticipant(string $nik): void
+    {
+        $nik = trim($nik);
+        if ($nik === '') {
+            return;
+        }
+
+        $this->expireStalePendingTransactions($nik);
+
+        if (ENVIRONMENT === 'testing' || !$this->isConfigured()) {
+            return;
+        }
+
+        $db = $this->db();
+        if (!$db->tableExists('payment_transactions')) {
+            return;
+        }
+
+        $pendingRows = $db->table('payment_transactions')
+            ->select('order_id')
+            ->where('nik_pendaftar', $nik)
+            ->where('transaction_status', 'pending')
+            ->orderBy('id', 'DESC')
+            ->limit(3)
+            ->get()
+            ->getResultArray();
+
+        foreach ($pendingRows as $row) {
+            $orderId = trim((string) ($row['order_id'] ?? ''));
+            if ($orderId === '') {
+                continue;
+            }
+            try {
+                $this->verifyAndSyncOrder($orderId, 8);
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal sinkron otomatis order pending ' . $orderId . ': ' . $e->getMessage());
+            }
+        }
+    }
+
     public function createSnapTransaction(array $plan, array $customer): array
     {
         if (!$this->isConfigured()) {
@@ -85,6 +157,9 @@ class MidtransService
         if ($nik === '' || $grossAmount <= 0 || empty($items)) {
             return ['ok' => false, 'message' => 'Rincian tagihan pembayaran tidak valid.'];
         }
+
+        // Bersihkan transaksi pending yang sudah lewat masa berlaku sebelum membuat transaksi baru
+        $this->expireStalePendingTransactions($nik);
 
         $orderId = 'JKN-' . date('YmdHis') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
@@ -167,14 +242,19 @@ class MidtransService
         return hash_equals($expected, $signature);
     }
 
-    public function verifyAndSyncOrder(string $orderId): array
+    public function verifyAndSyncOrder(string $orderId, int $timeoutSeconds = 25): array
     {
         if (!$this->isConfigured()) {
             return ['ok' => false, 'message' => 'Konfigurasi Midtrans belum lengkap.'];
         }
 
+        $db = $this->db();
+        $tx = $db->tableExists('payment_transactions')
+            ? $db->table('payment_transactions')->where('order_id', $orderId)->get()->getRowArray()
+            : null;
+
         $url  = $this->getCoreApiBaseUrl() . '/' . rawurlencode($orderId) . '/status';
-        $resp = $this->httpRequest('GET', $url);
+        $resp = $this->httpRequest('GET', $url, null, $timeoutSeconds);
 
         if (!$resp['ok'] || !is_array($resp['data'])) {
             return ['ok' => false, 'message' => $resp['error'] ?: 'Gagal mengambil status transaksi dari Midtrans.'];
@@ -182,7 +262,33 @@ class MidtransService
 
         $data = $resp['data'];
         if (($data['status_code'] ?? '') === '404') {
-            return ['ok' => true, 'status' => 'pending', 'message' => 'Menunggu peserta menyelesaikan pembayaran di kanal bank/QRIS.'];
+            $createdTs = !empty($tx['created_at']) ? strtotime((string) $tx['created_at']) : 0;
+            $isStale   = $createdTs > 0 && $createdTs <= (time() - 86400);
+
+            if ($tx && $isStale) {
+                $db->table('payment_transactions')->where('id', (int) $tx['id'])->update([
+                    'transaction_status' => 'expire',
+                    'updated_at'         => date('Y-m-d H:i:s'),
+                ]);
+
+                return [
+                    'ok'         => true,
+                    'order_id'   => $orderId,
+                    'status'     => 'expire',
+                    'is_paid'    => false,
+                    'is_expired' => true,
+                    'message'    => 'Transaksi telah kedaluwarsa dan dibersihkan dari daftar tunggu. Silakan buat pembayaran baru.',
+                ];
+            }
+
+            return [
+                'ok'         => true,
+                'order_id'   => $orderId,
+                'status'     => 'pending',
+                'is_paid'    => false,
+                'is_expired' => false,
+                'message'    => 'Menunggu peserta memilih kanal pembayaran di jendela Midtrans.',
+            ];
         }
 
         return $this->applyGatewayNotification($data);
@@ -218,9 +324,11 @@ class MidtransService
         $isPaid = ($txStatus === 'settlement')
             || ($txStatus === 'capture' && $fraudStatus === 'accept');
 
+        $isExpiredOrFailed = in_array($txStatus, ['expire', 'cancel', 'deny', 'failure'], true);
+
         $normalizedStatus = $isPaid
             ? 'settlement'
-            : (in_array($txStatus, ['expire', 'cancel', 'deny', 'failure'], true) ? $txStatus : 'pending');
+            : ($isExpiredOrFailed ? $txStatus : 'pending');
 
         $paidTime     = $now;
         $paidPeriodes = [];
@@ -330,7 +438,6 @@ class MidtransService
 
         $memberStatus = Services::billingCycle()->syncParticipantStatus((string) $tx['nik_pendaftar']);
 
-        // Kirim email & notifikasi lunas otomatis hanya 1x saat transaksi baru pertama kali lunas
         if ($isPaid && !$wasAlreadyPaid) {
             try {
                 Services::notification()->notifyPaymentSuccess(
@@ -346,13 +453,20 @@ class MidtransService
             }
         }
 
+        $statusMessage = '';
+        if ($isExpiredOrFailed) {
+            $statusMessage = 'Transaksi sudah kedaluwarsa/dibatalkan di Midtrans dan otomatis dihapus dari daftar tunggu. Silakan klik Bayar via Payment Gateway untuk membuat transaksi baru.';
+        }
+
         return [
             'ok'            => true,
             'order_id'      => $orderId,
             'status'        => $normalizedStatus,
             'is_paid'       => $isPaid,
+            'is_expired'    => $isExpiredOrFailed,
             'member_status' => $memberStatus,
             'channel'       => $channelLbl,
+            'message'       => $statusMessage,
         ];
     }
 
@@ -390,7 +504,7 @@ class MidtransService
         return $type !== '' ? strtoupper(str_replace('_', ' ', $type)) : 'Virtual Account / QRIS';
     }
 
-    protected function httpRequest(string $method, string $url, ?array $body = null): array
+    protected function httpRequest(string $method, string $url, ?array $body = null, int $timeoutSeconds = 25): array
     {
         if (!function_exists('curl_init')) {
             return ['ok' => false, 'data' => null, 'error' => 'Ekstensi PHP cURL belum aktif di XAMPP.'];
@@ -406,7 +520,7 @@ class MidtransService
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_TIMEOUT        => 25,
+            CURLOPT_TIMEOUT        => max(5, $timeoutSeconds),
             CURLOPT_SSL_VERIFYPEER => $this->isProduction,
             CURLOPT_SSL_VERIFYHOST => $this->isProduction ? 2 : 0,
         ];

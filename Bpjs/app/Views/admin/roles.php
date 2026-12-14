@@ -1,6 +1,8 @@
 <?php
-$users           = isset($users) && is_array($users) ? $users : [];
-$cabang_list     = isset($cabang_list) && is_array($cabang_list) ? $cabang_list : [];
+$users           = $users ?? [];
+$users           = is_array($users) ? $users : [];
+$cabang_list     = $cabang_list ?? [];
+$cabang_list     = is_array($cabang_list) ? $cabang_list : [];
 $selected_cabang = strtoupper(trim((string) ($selected_cabang ?? 'SEMUA')));
 $selected_role   = strtolower(trim((string) ($selected_role ?? 'semua')));
 $keyword         = (string) ($keyword ?? '');
@@ -12,15 +14,17 @@ $keyword         = (string) ($keyword ?? '');
     <?php if (session()->getFlashdata('success')): ?>
         <div class="alert alert-success alert-dismissible fade show mb-3" role="alert" style="font-size: 12.5px; border-radius: 12px;">
             <?= esc((string) session()->getFlashdata('success')) ?>
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup"></button>
         </div>
     <?php endif; ?>
     <?php if (session()->getFlashdata('error')): ?>
         <div class="alert alert-danger alert-dismissible fade show mb-3" role="alert" style="font-size: 12.5px; border-radius: 12px;">
             <?= esc((string) session()->getFlashdata('error')) ?>
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup"></button>
         </div>
     <?php endif; ?>
+
+    <div id="rolesLiveAlert" class="d-none mb-3"></div>
 
     <div class="row g-3 align-items-start">
         <!-- Kolom Kiri: Tambah Petugas / Akun Cabang -->
@@ -84,7 +88,7 @@ $keyword         = (string) ($keyword ?? '');
                 <div class="panel-heading mb-3 flex-wrap gap-2">
                     <div>
                         <h2>Kontrol CRUD &amp; Penugasan Cabang</h2>
-                        <div class="panel-subtitle">Menampilkan <strong><?= count($users) ?></strong> akun sesuai filter cabang &amp; role</div>
+                        <div class="panel-subtitle">Menampilkan <strong><?= count($users) ?></strong> akun sesuai filter cabang &amp; role (perubahan tersimpan instan tanpa refresh)</div>
                     </div>
                 </div>
 
@@ -157,9 +161,12 @@ $keyword         = (string) ($keyword ?? '');
                                         </td>
                                         <td>
                                             <?php if ($uRole === 'petugas'): ?>
-                                                <form action="<?= base_url('admin/user/update-cabang/' . $uId) ?>" method="POST" class="m-0">
+                                                <form action="<?= base_url('admin/user/update-cabang/' . $uId) ?>" method="POST" class="m-0 form-ajax-cabang">
                                                     <?= csrf_field() ?>
-                                                    <select name="kode_cabang" class="form-select form-select-sm" style="font-size: 11.5px;" onchange="this.form.submit()">
+                                                    <select name="kode_cabang"
+                                                            class="form-select form-select-sm select-ajax-cabang"
+                                                            data-prev="<?= esc($uCabCode) ?>"
+                                                            style="font-size: 11.5px;">
                                                         <option value="" <?= $uCabCode === '' ? 'selected' : '' ?>>Nasional (Semua Cabang)</option>
                                                         <?php foreach ($cabang_list as $cb): ?>
                                                             <?php $kodeCb = strtoupper(trim((string) ($cb['kode_cabang'] ?? ''))); ?>
@@ -186,10 +193,10 @@ $keyword         = (string) ($keyword ?? '');
                                         foreach ($perms as $pKey => $pVal):
                                         ?>
                                             <td class="text-center">
-                                                <form action="<?= base_url('admin/user/toggle-crud/' . $uId . '/' . $pKey) ?>" method="POST" class="d-inline">
+                                                <form action="<?= base_url('admin/user/toggle-crud/' . $uId . '/' . $pKey) ?>" method="POST" class="d-inline form-ajax-crud">
                                                     <?= csrf_field() ?>
                                                     <button type="submit"
-                                                            class="btn btn-sm px-2 py-0 fw-bold <?= $pVal === 1 ? 'btn-success' : 'btn-outline-secondary' ?>"
+                                                            class="btn btn-sm px-2 py-0 fw-bold btn-ajax-crud <?= $pVal === 1 ? 'btn-success' : 'btn-outline-secondary' ?>"
                                                             style="border-radius: 999px; font-size: 10.5px; min-width: 38px;">
                                                         <?= $pVal === 1 ? 'ON' : 'OFF' ?>
                                                     </button>
@@ -211,6 +218,9 @@ $keyword         = (string) ($keyword ?? '');
 document.addEventListener('DOMContentLoaded', function () {
     const roleSelect = document.getElementById('roleSelect');
     const cabangWrap = document.getElementById('cabangSelectWrap');
+    const alertBox   = document.getElementById('rolesLiveAlert');
+    let alertTimer   = null;
+
     if (roleSelect && cabangWrap) {
         const syncVisibility = function () {
             cabangWrap.style.display = roleSelect.value === 'petugas' ? '' : 'none';
@@ -218,6 +228,106 @@ document.addEventListener('DOMContentLoaded', function () {
         roleSelect.addEventListener('change', syncVisibility);
         syncVisibility();
     }
+
+    function syncCsrf(data) {
+        if (data && data.csrf_token && data.csrf_hash) {
+            document.querySelectorAll('input[name="' + data.csrf_token + '"]').forEach(function (el) {
+                el.value = data.csrf_hash;
+            });
+        }
+    }
+
+    function showLiveAlert(type, msg) {
+        if (!alertBox) return;
+        if (alertTimer) clearTimeout(alertTimer);
+
+        alertBox.className = 'alert alert-' + type + ' alert-dismissible fade show mb-3';
+        alertBox.style.fontSize = '12.5px';
+        alertBox.style.borderRadius = '12px';
+        alertBox.innerHTML = '<span></span><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup"></button>';
+        alertBox.querySelector('span').textContent = msg;
+
+        if (type === 'success') {
+            alertTimer = setTimeout(function () {
+                alertBox.className = 'd-none mb-3';
+            }, 3500);
+        }
+    }
+
+    // 1. Toggle Izin C / R / U / D via AJAX tanpa refresh
+    document.querySelectorAll('.form-ajax-crud').forEach(function (form) {
+        form.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const btn = form.querySelector('.btn-ajax-crud');
+            if (!btn || btn.disabled) return;
+
+            const origText = btn.textContent.trim();
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm" style="width:10px;height:10px;" role="status" aria-hidden="true"></span>';
+
+            try {
+                const resp = await fetch(form.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(form),
+                });
+                const data = await resp.json();
+                syncCsrf(data);
+
+                if (!resp.ok || !data || !data.ok) {
+                    btn.textContent = origText;
+                    showLiveAlert('danger', (data && data.message) ? data.message : 'Gagal memperbarui izin CRUD.');
+                    return;
+                }
+
+                const isOn = Number(data.value) === 1;
+                btn.classList.toggle('btn-success', isOn);
+                btn.classList.toggle('btn-outline-secondary', !isOn);
+                btn.textContent = isOn ? 'ON' : 'OFF';
+                showLiveAlert('success', data.message || 'Hak akses CRUD berhasil diperbarui.');
+            } catch (err) {
+                btn.textContent = origText;
+                form.submit();
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
+    // 2. Ubah Penugasan Kantor Cabang Petugas via AJAX tanpa refresh
+    document.querySelectorAll('.select-ajax-cabang').forEach(function (sel) {
+        sel.addEventListener('change', async function () {
+            const form = sel.closest('.form-ajax-cabang');
+            if (!form) return;
+
+            const prevVal = sel.getAttribute('data-prev') || '';
+            sel.disabled  = true;
+
+            try {
+                const resp = await fetch(form.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(form),
+                });
+                const data = await resp.json();
+                syncCsrf(data);
+
+                if (!resp.ok || !data || !data.ok) {
+                    sel.value = prevVal;
+                    showLiveAlert('danger', (data && data.message) ? data.message : 'Gagal memperbarui penugasan cabang.');
+                    return;
+                }
+
+                sel.setAttribute('data-prev', sel.value);
+                showLiveAlert('success', data.message || 'Penugasan cabang berhasil diperbarui.');
+            } catch (err) {
+                sel.value = prevVal;
+                form.submit();
+            } finally {
+                sel.disabled = false;
+            }
+        });
+    });
 });
 </script>
 <?= $this->endSection() ?>

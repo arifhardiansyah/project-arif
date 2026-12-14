@@ -61,7 +61,6 @@ class PaymentController extends BaseController
 
     /**
      * Verifikasi langsung Server-to-Server ke Midtrans (POST /dashboard/iuran/cek-status).
-     * Memastikan status langsung sinkron seketika meskipun diuji di localhost tanpa ngrok.
      */
     public function checkStatus()
     {
@@ -99,6 +98,7 @@ class PaymentController extends BaseController
             'order_id'      => $orderId,
             'status'        => (string) ($res['status'] ?? 'pending'),
             'is_paid'       => !empty($res['is_paid']),
+            'is_expired'    => !empty($res['is_expired']),
             'member_status' => (string) ($res['member_status'] ?? ''),
             'channel'       => (string) ($res['channel'] ?? ''),
             'message'       => (string) ($res['message'] ?? ''),
@@ -108,7 +108,6 @@ class PaymentController extends BaseController
 
     /**
      * Endpoint Webhook Real-Time dari Server Midtrans (POST /api/payment/webhook).
-     * Dilindungi verifikasi kriptografi SHA-512 Signature Key.
      */
     public function webhook()
     {

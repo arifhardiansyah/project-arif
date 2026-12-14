@@ -385,6 +385,7 @@ $lokasiText = !empty($lokasiParts)
     cursor: pointer;
 }
 .up-btn-save:hover { background: #1d4ed8; color: #ffffff; }
+.up-btn-save:disabled { opacity: 0.7; cursor: wait; }
 .up-status-dot {
     display: inline-flex;
     align-items: center;
@@ -465,6 +466,8 @@ $lokasiText = !empty($lokasiParts)
             </div>
         <?php endif; ?>
 
+        <div id="profilLiveAlert" class="d-none mb-4"></div>
+
         <div class="row g-4 align-items-start">
 
             <!-- KOLOM KIRI: Menu Akun + Pengaturan Bahasa -->
@@ -482,7 +485,7 @@ $lokasiText = !empty($lokasiParts)
                                 <?php endif; ?>
                             </div>
                             <div class="overflow-hidden">
-                                <div class="fw-bold text-dark text-truncate" style="font-size: 0.95rem;"><?= esc($namaUser) ?></div>
+                                <div id="sidebarDisplayName" class="fw-bold text-dark text-truncate" style="font-size: 0.95rem;"><?= esc($namaUser) ?></div>
                                 <div class="text-muted text-truncate notranslate" style="font-size: 0.78rem;"><?= esc($emailUser) ?></div>
                             </div>
                         </div>
@@ -587,7 +590,7 @@ $lokasiText = !empty($lokasiParts)
 
                 <!-- PANEL 1: PROFIL SAYA -->
                 <div class="up-card up-card-lg <?= $activeTab === 'profil' ? '' : 'd-none' ?>" id="panelProfil">
-                    <form action="<?= base_url('dashboard/profil/update') ?>" method="post" enctype="multipart/form-data">
+                    <form id="formProfileUpdate" action="<?= base_url('dashboard/profil/update') ?>" method="post" enctype="multipart/form-data">
                         <?= csrf_field() ?>
                         <input type="hidden" name="form_section" value="profile">
                         <input type="file" id="inputFotoProfil" name="foto_profil" accept="image/jpeg,image/png,image/webp" class="d-none">
@@ -632,7 +635,7 @@ $lokasiText = !empty($lokasiParts)
 
                                 <div>
                                     <div class="d-flex align-items-center gap-2 flex-wrap">
-                                        <h1 class="h5 fw-bold text-dark mb-0"><?= esc($namaUser) ?></h1>
+                                        <h1 id="mainDisplayName" class="h5 fw-bold text-dark mb-0"><?= esc($namaUser) ?></h1>
                                         <span class="up-status-dot <?= $isAktif ? '' : 'inactive' ?>">
                                             <?= $isAktif ? 'JKN Aktif' : 'Akun Peserta' ?>
                                         </span>
@@ -705,18 +708,17 @@ $lokasiText = !empty($lokasiParts)
                         </div>
 
                         <div class="pt-4 mt-2 border-top">
-                            <button type="submit" class="up-btn-save" data-up-id="Simpan Perubahan" data-up-en="Save Change">
+                            <button type="submit" id="btnSaveProfile" class="up-btn-save" data-up-id="Simpan Perubahan" data-up-en="Save Change">
                                 Simpan Perubahan
                             </button>
                         </div>
                     </form>
 
-                    <?php if ($hasFoto): ?>
-                        <form id="formHapusFoto" action="<?= base_url('dashboard/profil/update') ?>" method="post" class="d-none">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="action_hapus_foto" value="1">
-                        </form>
-                    <?php endif; ?>
+                    <!-- Selalu ada di DOM agar hapus foto tetap bisa dipakai setelah unggah foto via AJAX -->
+                    <form id="formHapusFoto" action="<?= base_url('dashboard/profil/update') ?>" method="post" class="d-none">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action_hapus_foto" value="1">
+                    </form>
                 </div>
 
                 <!-- PANEL 2: KOTAK MASUK (PESAN MASUK) -->
@@ -895,7 +897,7 @@ $lokasiText = !empty($lokasiParts)
                         </div>
 
                         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-4 mt-2 border-top">
-                            <button type="submit" class="up-btn-save" data-up-id="Simpan Kata Sandi" data-up-en="Save Password">
+                            <button type="submit" id="btnSavePassword" class="up-btn-save" data-up-id="Simpan Kata Sandi" data-up-en="Save Password">
                                 Simpan Kata Sandi
                             </button>
                             <button type="button" id="btnForgotFromProfile" class="btn btn-link p-0 text-decoration-none small fw-semibold text-primary">
@@ -917,6 +919,7 @@ $lokasiText = !empty($lokasiParts)
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const sidebarHeader = document.getElementById('sidebarProfileHeader');
+    const liveAlertBox  = document.getElementById('profilLiveAlert');
     const panels = {
         profil:    document.getElementById('panelProfil'),
         inbox:     document.getElementById('panelInbox'),
@@ -931,6 +934,37 @@ document.addEventListener('DOMContentLoaded', function () {
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function syncCsrf(data) {
+        if (data && data.csrf_token && data.csrf_hash) {
+            document.querySelectorAll('input[name="' + data.csrf_token + '"]').forEach(function (el) {
+                el.value = data.csrf_hash;
+            });
+        }
+    }
+
+    function showLiveAlert(type, msg) {
+        if (!liveAlertBox) return;
+        const icon = type === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-circle-fill';
+        liveAlertBox.className = 'alert alert-' + type + ' alert-dismissible fade show rounded-3 border-0 shadow-sm mb-4 py-2 px-3 small d-flex align-items-center gap-2';
+        liveAlertBox.innerHTML = '<i class="bi ' + icon + '"></i><span></span><button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Tutup"></button>';
+        liveAlertBox.querySelector('span').textContent = msg;
+    }
+
+    function syncNavbarAvatar(hasFoto, fotoUrl, inisial, namaBaru) {
+        const navTrigger = document.getElementById('profileDropdown');
+        if (navTrigger) {
+            if (hasFoto && fotoUrl) {
+                navTrigger.innerHTML = '<img src="' + escapeHtml(fotoUrl) + '?t=' + Date.now() + '" alt="Foto Profil" class="rounded-circle shadow-sm border border-2 border-white" style="width: 34px; height: 34px; object-fit: cover;">';
+            } else {
+                navTrigger.innerHTML = '<div class="bg-white text-primary rounded-circle d-flex align-items-center justify-content-center shadow-sm" style="width: 34px; height: 34px; font-weight: 700; font-size: 0.95rem;">' + escapeHtml(inisial || 'P') + '</div>';
+            }
+        }
+        const navName = document.querySelector('.bpjs-profile-dropdown h6');
+        if (navName && namaBaru) {
+            navName.textContent = namaBaru;
+        }
     }
 
     // 1. Pindah Tab & sembunyikan profil kiri saat tab Profil Saya terbuka agar tidak dobel
@@ -967,11 +1001,70 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    // 2. Tandai Semua Kotak Masuk Dibaca secara halus via AJAX (tanpa refresh halaman)
-    const formMarkRead  = document.getElementById('formMarkInboxRead');
-    const btnMarkRead   = document.getElementById('btnMarkInboxRead');
-    const inboxBadge    = document.getElementById('sidebarInboxBadge');
-    const allReadNote   = document.getElementById('inboxAllReadNote');
+    // 2. Simpan Profil & Upload Foto via AJAX (tanpa refresh halaman)
+    const formProfile  = document.getElementById('formProfileUpdate');
+    const btnSaveProf  = document.getElementById('btnSaveProfile');
+    const mainNameEl   = document.getElementById('mainDisplayName');
+    const sideNameEl   = document.getElementById('sidebarDisplayName');
+    const inputFoto    = document.getElementById('inputFotoProfil');
+    const mainPreview  = document.getElementById('mainAvatarPreview');
+    const sidePreview  = document.getElementById('sidebarAvatarPreview');
+    const fotoHint     = document.getElementById('fotoSelectedHint');
+    const btnOptDel    = document.getElementById('btnOptDelFoto');
+
+    if (formProfile && btnSaveProf) {
+        formProfile.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const origHtml = btnSaveProf.innerHTML;
+            btnSaveProf.disabled = true;
+            btnSaveProf.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
+
+            try {
+                const resp = await fetch(formProfile.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(formProfile),
+                });
+                const data = await resp.json();
+                syncCsrf(data);
+
+                if (!resp.ok || !data || !data.ok) {
+                    showLiveAlert('danger', (data && data.message) ? data.message : 'Gagal memperbarui profil.');
+                    return;
+                }
+
+                if (data.nama_lengkap) {
+                    if (mainNameEl) mainNameEl.textContent = data.nama_lengkap;
+                    if (sideNameEl) sideNameEl.textContent = data.nama_lengkap;
+                }
+
+                if (data.has_foto && data.foto_url) {
+                    const freshUrl = data.foto_url + '?t=' + Date.now();
+                    const imgHtml  = '<img src="' + escapeHtml(freshUrl) + '" alt="Foto Profil">';
+                    if (mainPreview) mainPreview.innerHTML = imgHtml;
+                    if (sidePreview) sidePreview.innerHTML = imgHtml;
+                    if (btnOptDel) btnOptDel.disabled = false;
+                }
+
+                if (inputFoto) inputFoto.value = '';
+                if (fotoHint) fotoHint.classList.add('d-none');
+
+                syncNavbarAvatar(Boolean(data.has_foto), data.foto_url || '', data.inisial || 'P', data.nama_lengkap || '');
+                showLiveAlert('success', data.message || 'Perubahan profil berhasil disimpan.');
+            } catch (err) {
+                formProfile.submit();
+            } finally {
+                btnSaveProf.disabled = false;
+                btnSaveProf.innerHTML = origHtml;
+            }
+        });
+    }
+
+    // 3. Tandai Semua Kotak Masuk Dibaca secara halus via AJAX (tanpa refresh halaman)
+    const formMarkRead = document.getElementById('formMarkInboxRead');
+    const btnMarkRead  = document.getElementById('btnMarkInboxRead');
+    const inboxBadge   = document.getElementById('sidebarInboxBadge');
+    const allReadNote  = document.getElementById('inboxAllReadNote');
 
     if (formMarkRead && btnMarkRead) {
         formMarkRead.addEventListener('submit', async function (e) {
@@ -992,11 +1085,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
 
                 const data = await resp.json();
-                if (data && data.csrf_token && data.csrf_hash) {
-                    document.querySelectorAll('input[name="' + data.csrf_token + '"]').forEach(function (el) {
-                        el.value = data.csrf_hash;
-                    });
-                }
+                syncCsrf(data);
 
                 if (data && data.ok) {
                     document.querySelectorAll('#inboxListContainer .up-list-item.unread').forEach(function (row) {
@@ -1006,7 +1095,6 @@ document.addEventListener('DOMContentLoaded', function () {
                     formMarkRead.remove();
                     if (allReadNote) allReadNote.classList.remove('d-none');
 
-                    // Sinkronkan juga badge angka pada tombol lonceng melayang bila ada
                     document.querySelectorAll('.bpjs-notif-badge, #bpjsNotifBadge').forEach(function (b) {
                         b.textContent = '0';
                         b.style.display = 'none';
@@ -1022,15 +1110,10 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // 3. Menu Ikon Pena Foto Profil (Tambah Foto Baru / Hapus Foto)
+    // 4. Menu Ikon Pena Foto Profil (Tambah Foto Baru / Hapus Foto via AJAX)
     const btnAvatarMenu = document.getElementById('btnAvatarMenu');
     const avatarPop     = document.getElementById('avatarMenuPopover');
     const btnOptAddFoto = document.getElementById('btnOptAddFoto');
-    const btnOptDelFoto = document.getElementById('btnOptDelFoto');
-    const inputFoto     = document.getElementById('inputFotoProfil');
-    const mainPreview   = document.getElementById('mainAvatarPreview');
-    const sidePreview   = document.getElementById('sidebarAvatarPreview');
-    const fotoHint      = document.getElementById('fotoSelectedHint');
     const formHapusFoto = document.getElementById('formHapusFoto');
 
     function closeAvatarMenu() {
@@ -1059,10 +1142,38 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    if (btnOptDelFoto && formHapusFoto) {
-        btnOptDelFoto.addEventListener('click', function () {
+    if (btnOptDel && formHapusFoto) {
+        btnOptDel.addEventListener('click', async function () {
             closeAvatarMenu();
-            if (confirm('Hapus foto profil dan kembalikan ke avatar inisial?')) {
+            if (btnOptDel.disabled) return;
+            if (!confirm('Hapus foto profil dan kembalikan ke avatar inisial?')) {
+                return;
+            }
+
+            try {
+                const resp = await fetch(formHapusFoto.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(formHapusFoto),
+                });
+                const data = await resp.json();
+                syncCsrf(data);
+
+                if (!resp.ok || !data || !data.ok) {
+                    showLiveAlert('danger', (data && data.message) ? data.message : 'Gagal menghapus foto profil.');
+                    return;
+                }
+
+                const initChar = escapeHtml(data.inisial || 'P');
+                if (mainPreview) mainPreview.innerHTML = initChar;
+                if (sidePreview) sidePreview.innerHTML = initChar;
+                if (inputFoto) inputFoto.value = '';
+                if (fotoHint) fotoHint.classList.add('d-none');
+                btnOptDel.disabled = true;
+
+                syncNavbarAvatar(false, '', data.inisial || 'P', '');
+                showLiveAlert('success', data.message || 'Foto profil berhasil dihapus.');
+            } catch (err) {
                 formHapusFoto.submit();
             }
         });
@@ -1087,7 +1198,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // 4. Toggle Intip Kata Sandi, Validasi Sandi Sama & Lupa Kata Sandi dari Profil
+    // 5. Toggle Intip Kata Sandi, Validasi Sandi Sama, & Simpan Kata Sandi via AJAX
     document.querySelectorAll('[data-toggle-pass]').forEach(function (btn) {
         btn.addEventListener('click', function () {
             const targetId = btn.getAttribute('data-toggle-pass');
@@ -1100,9 +1211,12 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     const formChangePass = document.getElementById('formChangePassword');
+    const btnSavePass    = document.getElementById('btnSavePassword');
     const passClientErr  = document.getElementById('passClientError');
-    if (formChangePass) {
-        formChangePass.addEventListener('submit', function (e) {
+
+    if (formChangePass && btnSavePass) {
+        formChangePass.addEventListener('submit', async function (e) {
+            e.preventDefault();
             const oldVal  = document.getElementById('passLama')?.value || '';
             const newVal  = document.getElementById('passBaru')?.value || '';
             const confVal = document.getElementById('passKonf')?.value || '';
@@ -1117,13 +1231,45 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             if (err) {
-                e.preventDefault();
                 if (passClientErr) {
                     passClientErr.textContent = err;
                     passClientErr.classList.remove('d-none');
                 }
-            } else if (passClientErr) {
-                passClientErr.classList.add('d-none');
+                return;
+            }
+            if (passClientErr) passClientErr.classList.add('d-none');
+
+            const origHtml = btnSavePass.innerHTML;
+            btnSavePass.disabled = true;
+            btnSavePass.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
+
+            try {
+                const resp = await fetch(formChangePass.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(formChangePass),
+                });
+                const data = await resp.json();
+                syncCsrf(data);
+
+                if (!resp.ok || !data || !data.ok) {
+                    const errMsg = (data && data.message) ? data.message : 'Gagal mengubah kata sandi.';
+                    if (passClientErr) {
+                        passClientErr.textContent = errMsg;
+                        passClientErr.classList.remove('d-none');
+                    } else {
+                        showLiveAlert('danger', errMsg);
+                    }
+                    return;
+                }
+
+                formChangePass.reset();
+                showLiveAlert('success', data.message || 'Kata sandi baru berhasil dibuat.');
+            } catch (ex) {
+                formChangePass.submit();
+            } finally {
+                btnSavePass.disabled = false;
+                btnSavePass.innerHTML = origHtml;
             }
         });
     }
@@ -1138,7 +1284,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // 5. Render & Bersihkan Riwayat Hasil Unduhan
+    // 6. Render & Bersihkan Riwayat Hasil Unduhan
     const dlListEl = document.getElementById('localDownloadsList');
     const btnClrDl = document.getElementById('btnClearDownloads');
 
@@ -1187,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', function () {
     document.addEventListener('bpjs:downloads-updated', renderLocalDownloads);
     renderLocalDownloads();
 
-    // 6. Dropdown Notifikasi (Aktif / Senyap)
+    // 7. Dropdown Notifikasi (Aktif / Senyap)
     const btnNotif   = document.getElementById('btnNotifToggle');
     const notifPop   = document.getElementById('notifPopover');
     const notifLabel = document.getElementById('notifStatusLabel');
@@ -1240,7 +1386,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // 7. Sinkronisasi Pengaturan Bahasa dengan Header & Mesin Bahasa Global
+    // 8. Sinkronisasi Pengaturan Bahasa dengan Header & Mesin Bahasa Global
     const selectLang = document.getElementById('selectLang');
     if (selectLang) {
         const savedLang = (localStorage.getItem('bpjs_site_lang') || 'id').toLowerCase();

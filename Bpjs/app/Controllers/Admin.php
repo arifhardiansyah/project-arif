@@ -10,10 +10,24 @@ use Config\Services;
 
 class Admin extends BaseController
 {
+    protected function jsonFeedback(bool $ok, string $message, array $extra = [], int $statusCode = 200)
+    {
+        return $this->response->setStatusCode($statusCode)->setJSON(array_merge([
+            'ok'         => $ok,
+            'status'     => $ok ? 'success' : 'error',
+            'message'    => $message,
+            'csrf_token' => csrf_token(),
+            'csrf_hash'  => csrf_hash(),
+        ], $extra));
+    }
+
     protected function checkAdmin()
     {
         $session = session();
         if (!$session->get('isLoggedIn') || strtolower((string) $session->get('role')) !== 'admin') {
+            if ($this->request->isAJAX()) {
+                return $this->jsonFeedback(false, 'Akses ditolak. Khusus Administrator.', [], 401);
+            }
             return redirect()->to('/login')->with('error', 'Akses ditolak. Khusus Administrator.');
         }
         return null;
@@ -27,7 +41,6 @@ class Admin extends BaseController
 
         /** @var BaseConnection $db */
         $db           = Database::connect();
-        $userModel    = new UserModel();
         $settingModel = new SettingModel();
         $settings     = $settingModel->getSettingsArray();
 
@@ -609,11 +622,8 @@ class Admin extends BaseController
 
     public function updateSettings()
     {
-        if ($this->checkAdmin()) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized']);
-            }
-            return redirect()->to('/login');
+        if ($res = $this->checkAdmin()) {
+            return $res;
         }
 
         $settingModel = new SettingModel();
@@ -636,7 +646,7 @@ class Admin extends BaseController
         );
 
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['status' => 'success', 'message' => 'Pengaturan halaman Home berhasil disimpan.']);
+            return $this->jsonFeedback(true, 'Pengaturan halaman Home berhasil disimpan.');
         }
 
         return redirect()->to('/admin/dashboard')->with('success', 'Pengaturan halaman Home berhasil diperbarui!');
@@ -830,20 +840,32 @@ class Admin extends BaseController
         if ($res = $this->checkAdmin()) {
             return $res;
         }
+
+        $isAjax = $this->request->isAJAX();
+
         if ($res = $this->checkCrudPermission('update', '/admin/roles')) {
+            if ($isAjax) {
+                return $this->jsonFeedback(false, 'Akses UPDATE sedang dinonaktifkan (OFF) untuk akun Anda.', [], 403);
+            }
             return $res;
         }
 
         /** @var BaseConnection $db */
         $db = Database::connect();
         if (!$db->fieldExists('kode_cabang', 'users')) {
-            return redirect()->to('/admin/roles')->with('error', 'Kolom kode_cabang pada tabel users belum dibuat.');
+            $msg = 'Kolom kode_cabang pada tabel users belum dibuat.';
+            return $isAjax
+                ? $this->jsonFeedback(false, $msg, [], 500)
+                : redirect()->to('/admin/roles')->with('error', $msg);
         }
 
         $userModel = new UserModel();
         $user      = $userModel->find((int) $id);
         if (!$user) {
-            return redirect()->to('/admin/roles')->with('error', 'Akun pengguna tidak ditemukan.');
+            $msg = 'Akun pengguna tidak ditemukan.';
+            return $isAjax
+                ? $this->jsonFeedback(false, $msg, [], 404)
+                : redirect()->to('/admin/roles')->with('error', $msg);
         }
 
         $kodeCabang = strtoupper(trim((string) $this->request->getPost('kode_cabang')));
@@ -859,7 +881,17 @@ class Admin extends BaseController
         );
 
         $label = $val ?: 'Nasional (Semua Cabang)';
-        return redirect()->to('/admin/roles')->with('success', 'Penugasan cabang untuk ' . $user['nama_lengkap'] . ' diperbarui ke: ' . $label . '.');
+        $msg   = 'Penugasan cabang untuk ' . $user['nama_lengkap'] . ' diperbarui ke: ' . $label . '.';
+
+        if ($isAjax) {
+            return $this->jsonFeedback(true, $msg, [
+                'user_id'     => (int) $id,
+                'kode_cabang' => $val ?? '',
+                'label'       => $label,
+            ]);
+        }
+
+        return redirect()->to('/admin/roles')->with('success', $msg);
     }
 
     public function toggleCrud(int|string $id, string $action)
@@ -868,38 +900,64 @@ class Admin extends BaseController
             return $res;
         }
 
+        $isAjax   = $this->request->isAJAX();
         $targetId = (int) $id;
+
         if ($targetId === (int) session()->get('id')) {
-            return redirect()->to('/admin/roles')->with('error', 'Demi keamanan, hak akses CRUD akun Administrator yang sedang login tidak dapat dimatikan sendiri.');
+            $msg = 'Demi keamanan, hak akses CRUD akun Administrator yang sedang login tidak dapat dimatikan sendiri.';
+            return $isAjax
+                ? $this->jsonFeedback(false, $msg, [], 422)
+                : redirect()->to('/admin/roles')->with('error', $msg);
+        }
+
+        $map = [
+            'create' => 'can_create',
+            'read'   => 'can_read',
+            'update' => 'can_update',
+            'delete' => 'can_delete',
+        ];
+
+        if (!isset($map[$action])) {
+            $msg = 'Jenis izin CRUD tidak valid.';
+            return $isAjax
+                ? $this->jsonFeedback(false, $msg, [], 422)
+                : redirect()->to('/admin/roles')->with('error', $msg);
         }
 
         $userModel = new UserModel();
         $user      = $userModel->find($targetId);
 
-        if ($user) {
-            $map = [
-                'create' => 'can_create',
-                'read'   => 'can_read',
-                'update' => 'can_update',
-                'delete' => 'can_delete',
-            ];
-
-            if (isset($map[$action])) {
-                $col         = $map[$action];
-                $currentVal  = (!empty($user[$col]) && (int) $user[$col] === 1) ? 0 : 1;
-                $statusLabel = $currentVal === 1 ? 'ON' : 'OFF';
-
-                $userModel->update($targetId, [$col => $currentVal]);
-
-                $this->recordAdminAudit(
-                    'TOGGLE_CRUD',
-                    'users',
-                    $targetId,
-                    'Mengubah izin ' . strtoupper($action) . ' akun ' . ($user['nama_lengkap'] ?? '#' . $targetId) . ' menjadi ' . $statusLabel
-                );
-            }
+        if (!$user) {
+            $msg = 'Akun pengguna tidak ditemukan.';
+            return $isAjax
+                ? $this->jsonFeedback(false, $msg, [], 404)
+                : redirect()->to('/admin/roles')->with('error', $msg);
         }
 
-        return redirect()->to('/admin/roles')->with('success', 'Hak akses CRUD berhasil diperbarui!');
+        $col         = $map[$action];
+        $currentVal  = (!empty($user[$col]) && (int) $user[$col] === 1) ? 0 : 1;
+        $statusLabel = $currentVal === 1 ? 'ON' : 'OFF';
+
+        $userModel->update($targetId, [$col => $currentVal]);
+
+        $this->recordAdminAudit(
+            'TOGGLE_CRUD',
+            'users',
+            $targetId,
+            'Mengubah izin ' . strtoupper($action) . ' akun ' . ($user['nama_lengkap'] ?? '#' . $targetId) . ' menjadi ' . $statusLabel
+        );
+
+        $msg = 'Izin ' . strtoupper($action) . ' untuk ' . ($user['nama_lengkap'] ?? '#' . $targetId) . ' diubah ke ' . $statusLabel . '.';
+
+        if ($isAjax) {
+            return $this->jsonFeedback(true, $msg, [
+                'user_id' => $targetId,
+                'action'  => $action,
+                'value'   => $currentVal,
+                'label'   => $statusLabel,
+            ]);
+        }
+
+        return redirect()->to('/admin/roles')->with('success', $msg);
     }
 }

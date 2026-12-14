@@ -23,26 +23,71 @@ $notifAccent = match ($notifRole) {
     transform: translateY(-50%);
     z-index: 1080;
     font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    perspective: 700px;
 }
+
+/* Tombol Notifikasi Melayang Putih 3D + Lonceng Hitam + Bayangan (Seragam di Semua Halaman) */
 .jkn-float-btn {
     width: 54px;
     height: 54px;
     border-radius: 18px;
-    border: 1px solid rgba(255,255,255,0.28);
-    background: linear-gradient(135deg, <?= $notifAccent ?> 0%, #0c8f4a 100%);
-    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    background: linear-gradient(155deg, #ffffff 0%, #f8fafc 58%, #e6edf5 100%);
+    color: #0f172a;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 12px 28px rgba(2, 82, 173, 0.28);
-    cursor: pointer;
     position: relative;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transform: rotateX(10deg) rotateY(-8deg);
+    box-shadow:
+        0 5px 0 #cbd5e1,
+        0 6px 0 #94a3b8,
+        0 14px 28px rgba(15, 23, 42, 0.24),
+        0 5px 12px rgba(15, 23, 42, 0.14),
+        inset 0 2px 3px rgba(255, 255, 255, 1),
+        inset 0 -3px 6px rgba(148, 163, 184, 0.28);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+}
+.jkn-float-btn::before {
+    content: "";
+    position: absolute;
+    inset: 2px 3px auto 3px;
+    height: 44%;
+    border-radius: 14px 14px 10px 10px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0) 100%);
+    pointer-events: none;
+}
+.jkn-float-btn svg {
+    position: relative;
+    z-index: 1;
+    color: #111827;
+    filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.24));
+    transition: transform 0.25s ease;
 }
 .jkn-float-btn:hover {
-    transform: translateY(-2px) scale(1.04);
-    box-shadow: 0 16px 32px rgba(2, 82, 173, 0.36);
+    transform: translateY(-3px) rotateX(4deg) rotateY(-2deg) scale(1.04);
+    box-shadow:
+        0 7px 0 #cbd5e1,
+        0 8px 0 #94a3b8,
+        0 20px 36px rgba(15, 23, 42, 0.28),
+        0 8px 16px rgba(15, 23, 42, 0.16),
+        inset 0 2px 4px rgba(255, 255, 255, 1),
+        inset 0 -3px 6px rgba(148, 163, 184, 0.26);
 }
+.jkn-float-btn:hover svg {
+    transform: rotate(-10deg) scale(1.06);
+}
+.jkn-float-btn:active {
+    transform: translateY(3px) rotateX(0deg) rotateY(0deg) scale(0.98);
+    box-shadow:
+        0 2px 0 #cbd5e1,
+        0 3px 0 #94a3b8,
+        0 8px 16px rgba(15, 23, 42, 0.2),
+        inset 0 2px 4px rgba(148, 163, 184, 0.25);
+}
+
 .jkn-float-badge {
     position: absolute;
     top: -6px;
@@ -60,6 +105,7 @@ $notifAccent = match ($notifRole) {
     justify-content: center;
     border: 2px solid #ffffff;
     box-shadow: 0 4px 10px rgba(239, 68, 68, 0.45);
+    z-index: 2;
 }
 .jkn-float-badge.has-unread {
     display: inline-flex;
@@ -69,6 +115,7 @@ $notifAccent = match ($notifRole) {
     0%, 100% { transform: scale(1); }
     50% { transform: scale(1.12); }
 }
+
 .jkn-float-panel {
     position: fixed;
     right: 84px;
@@ -248,15 +295,22 @@ $notifAccent = match ($notifRole) {
         bottom: 86px;
     }
 }
+@media (prefers-reduced-motion: reduce) {
+    .jkn-float-btn,
+    .jkn-float-btn svg {
+        transition: none;
+        transform: none;
+    }
+}
 </style>
 
-<div class="jkn-float-dock" id="jknFloatDock">
-    <button type="button" class="jkn-float-btn" id="jknNotifToggle" title="Aktivitas & Notifikasi Terbaru" aria-label="Buka notifikasi aktivitas terbaru" aria-expanded="false">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<div class="jkn-float-dock bpjs-notif-wrap" id="jknFloatDock">
+    <button type="button" class="jkn-float-btn" id="jknNotifToggle" title="Aktivitas &amp; Notifikasi Terbaru" aria-label="Buka notifikasi aktivitas terbaru" aria-expanded="false">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
             <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
         </svg>
-        <span class="jkn-float-badge" id="jknNotifBadge">0</span>
+        <span class="jkn-float-badge bpjs-notif-badge" id="jknNotifBadge">0</span>
     </button>
 </div>
 
@@ -264,7 +318,7 @@ $notifAccent = match ($notifRole) {
     <div class="jkn-float-header">
         <div>
             <h2 class="jkn-float-title"><?= esc($notifRoleLabel) ?></h2>
-            <div class="jkn-float-sub">Pemberitahuan Terbaru muncul Disini</div>
+            <div class="jkn-float-sub">Pemberitahuan Terbaru Muncul Di Sini</div>
         </div>
         <button type="button" id="jknNotifClose" aria-label="Tutup panel" style="background:rgba(255,255,255,0.18); border:0; color:#fff; width:30px; height:30px; border-radius:9px; cursor:pointer; font-weight:700;">&times;</button>
     </div>
@@ -293,6 +347,7 @@ $notifAccent = match ($notifRole) {
     let csrfToken    = <?= json_encode(csrf_token()) ?>;
     let csrfHash     = <?= json_encode(csrf_hash()) ?>;
 
+    const dockEl     = document.getElementById('jknFloatDock');
     const btnToggle  = document.getElementById('jknNotifToggle');
     const btnClose   = document.getElementById('jknNotifClose');
     const btnReadAll = document.getElementById('jknNotifReadAll');
@@ -302,6 +357,19 @@ $notifAccent = match ($notifRole) {
     const listEl     = document.getElementById('jknNotifList');
     const statusEl   = document.getElementById('jknNotifStatusText');
     const toastStack = document.getElementById('jknToastStack');
+
+    function syncMuteVisibility() {
+        const isMuted = localStorage.getItem('bpjs_notif_muted') === '1';
+        if (dockEl) dockEl.style.display = isMuted ? 'none' : '';
+        if (isMuted && panel) {
+            panel.classList.remove('open');
+            if (btnToggle) btnToggle.setAttribute('aria-expanded', 'false');
+        }
+    }
+    syncMuteVisibility();
+    window.addEventListener('storage', function (e) {
+        if (e.key === 'bpjs_notif_muted') syncMuteVisibility();
+    });
 
     const seenKey = 'jkn_seen_notif_uids_' + <?= json_encode($notifRole . '_' . (int) session()->get('id')) ?>;
     let firstLoad = true;
@@ -343,6 +411,7 @@ $notifAccent = match ($notifRole) {
     }
 
     function showFloatingToast(item) {
+        if (localStorage.getItem('bpjs_notif_muted') === '1') return;
         const card = document.createElement('div');
         card.className = 'jkn-toast-card';
         card.innerHTML =
@@ -368,6 +437,7 @@ $notifAccent = match ($notifRole) {
         if (unreadCount > 0) {
             badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
             badge.classList.add('has-unread');
+            badge.style.display = '';
             statusEl.textContent = unreadCount + ' belum dibaca';
         } else {
             badge.textContent = '0';
@@ -417,7 +487,6 @@ $notifAccent = match ($notifRole) {
             const seen  = getSeenSet();
 
             if (firstLoad) {
-                // Pada muatan pertama, tampilkan 1 toast melayang ringkas bila ada notif belum dibaca yang baru di sesi ini
                 const firstUnread = items.find((it) => !it.is_read && !seen.has(it.uid));
                 if (firstUnread && !panel.classList.contains('open')) {
                     showFloatingToast(firstUnread);
@@ -426,7 +495,6 @@ $notifAccent = match ($notifRole) {
                 saveSeenSet(seen);
                 firstLoad = false;
             } else {
-                // Polling berikutnya: munculkan toast otomatis hanya untuk aktivitas yang benar-benar baru muncul
                 const newlyArrived = items.filter((it) => !it.is_read && !seen.has(it.uid));
                 newlyArrived.slice(0, 2).forEach(showFloatingToast);
                 if (newlyArrived.length > 0) {

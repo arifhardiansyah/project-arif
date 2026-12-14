@@ -60,6 +60,8 @@ foreach ($faskes_aktif as $fa) {
             </div>
         <?php endif; ?>
 
+        <div id="antreanLiveAlert" class="d-none mb-4"></div>
+
         <?php if ($is_menunggak && $pendaftar): ?>
             <div class="card border-0 shadow-sm rounded-4 p-5 text-center bg-white mx-auto" style="max-width: 680px; border-top: 4px solid #dc2626 !important;">
                 <i class="bi bi-lock-fill text-danger fs-1 mb-2"></i>
@@ -137,7 +139,7 @@ foreach ($faskes_aktif as $fa) {
                 <!-- KANAN: Tiket Antrean Aktif & Riwayat -->
                 <div class="col-lg-6">
                     <?php if ($antrean_aktif): ?>
-                        <div class="card border-0 shadow-sm rounded-4 p-4 bg-white mb-4 border-start border-4 border-primary">
+                        <div id="activeTicketCard" class="card border-0 shadow-sm rounded-4 p-4 bg-white mb-4 border-start border-4 border-primary">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <span class="badge bg-success rounded-pill px-3 py-2">TIKET ANTREAN AKTIF</span>
                                 <small class="text-muted fw-semibold"><?= esc((string) $antrean_aktif['kode_booking']) ?></small>
@@ -154,10 +156,13 @@ foreach ($faskes_aktif as $fa) {
                                 <strong>Keluhan:</strong> <?= esc((string) $antrean_aktif['keluhan']) ?><br>
                                 Tunjukkan nomor antrean ini dan <strong>Kartu KIS Digital</strong> Anda kepada petugas registrasi FKTP.
                             </div>
-                            <form action="<?= base_url('dashboard/antrean/batal/' . (int) $antrean_aktif['id']) ?>" method="POST"
-                                  onsubmit="return confirm('Batalkan nomor antrean <?= esc((string) $antrean_aktif['nomor_antrean'], 'js') ?>?')">
+                            <form id="formBatalAntrean"
+                                  action="<?= base_url('dashboard/antrean/batal/' . (int) $antrean_aktif['id']) ?>"
+                                  method="POST"
+                                  data-antrean-id="<?= (int) $antrean_aktif['id'] ?>"
+                                  data-nomor="<?= esc((string) $antrean_aktif['nomor_antrean']) ?>">
                                 <?= csrf_field() ?>
-                                <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-semibold">
+                                <button type="submit" id="btnBatalAntrean" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-semibold">
                                     <i class="bi bi-x-circle me-1"></i> Batalkan Antrean
                                 </button>
                             </form>
@@ -182,17 +187,18 @@ foreach ($faskes_aktif as $fa) {
                                     <tbody>
                                         <?php foreach ($riwayat_antrean as $an): ?>
                                             <?php
-                                            $st  = (string) ($an['status_antrean'] ?? 'Menunggu');
-                                            $cls = $st === 'Selesai' ? 'bg-success' : ($st === 'Dibatalkan' ? 'bg-danger' : 'bg-primary');
+                                            $anId = (int) ($an['id'] ?? 0);
+                                            $st   = (string) ($an['status_antrean'] ?? 'Menunggu');
+                                            $cls  = $st === 'Selesai' ? 'bg-success' : ($st === 'Dibatalkan' ? 'bg-danger' : 'bg-primary');
                                             ?>
-                                            <tr>
+                                            <tr data-antrean-row="<?= $anId ?>">
                                                 <td class="fw-bold text-primary"><?= esc((string) $an['nomor_antrean']) ?></td>
                                                 <td>
                                                     <div class="fw-semibold text-dark"><?= esc((string) $an['poli_tujuan']) ?></div>
                                                     <div class="text-muted" style="font-size: 0.75rem;"><?= esc((string) $an['nama_faskes']) ?></div>
                                                 </td>
                                                 <td><?= date('d M Y', strtotime((string) $an['tgl_kunjungan'])) ?></td>
-                                                <td><span class="badge <?= $cls ?>"><?= esc($st) ?></span></td>
+                                                <td><span class="badge <?= $cls ?> antrean-status-badge"><?= esc($st) ?></span></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     </tbody>
@@ -206,4 +212,75 @@ foreach ($faskes_aktif as $fa) {
 
     </div>
 </section>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const formBatal = document.getElementById('formBatalAntrean');
+    const btnBatal  = document.getElementById('btnBatalAntrean');
+    const cardAktif = document.getElementById('activeTicketCard');
+    const alertBox  = document.getElementById('antreanLiveAlert');
+
+    function showAlert(type, msg) {
+        if (!alertBox) return;
+        const icon = type === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill';
+        alertBox.className = 'alert alert-' + type + ' alert-dismissible fade show rounded-4 border-0 shadow-sm mb-4';
+        alertBox.innerHTML = '<i class="bi ' + icon + ' me-2"></i><span></span><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup"></button>';
+        alertBox.querySelector('span').textContent = msg;
+    }
+
+    if (formBatal && btnBatal) {
+        formBatal.addEventListener('submit', async function (e) {
+            e.preventDefault();
+
+            const nomor = formBatal.getAttribute('data-nomor') || '';
+            if (!confirm('Batalkan nomor antrean ' + nomor + '?')) {
+                return;
+            }
+
+            const origHtml = btnBatal.innerHTML;
+            btnBatal.disabled = true;
+            btnBatal.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Membatalkan...';
+
+            try {
+                const resp = await fetch(formBatal.action, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new FormData(formBatal),
+                });
+                const data = await resp.json();
+
+                if (data && data.csrf_token && data.csrf_hash) {
+                    document.querySelectorAll('input[name="' + data.csrf_token + '"]').forEach(function (el) {
+                        el.value = data.csrf_hash;
+                    });
+                }
+
+                if (!resp.ok || !data || !data.ok) {
+                    showAlert('danger', (data && data.message) ? data.message : 'Gagal membatalkan antrean.');
+                    btnBatal.disabled = false;
+                    btnBatal.innerHTML = origHtml;
+                    return;
+                }
+
+                const antreanId = formBatal.getAttribute('data-antrean-id');
+                if (cardAktif) {
+                    cardAktif.remove();
+                }
+
+                const rowBadge = document.querySelector('tr[data-antrean-row="' + antreanId + '"] .antrean-status-badge');
+                if (rowBadge) {
+                    rowBadge.className = 'badge bg-danger antrean-status-badge';
+                    rowBadge.textContent = 'Dibatalkan';
+                }
+
+                showAlert('success', data.message || 'Antrean layanan berhasil dibatalkan.');
+            } catch (err) {
+                btnBatal.disabled = false;
+                btnBatal.innerHTML = origHtml;
+                formBatal.submit();
+            }
+        });
+    }
+});
+</script>
 <?= $this->endSection() ?>

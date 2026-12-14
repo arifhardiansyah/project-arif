@@ -1,14 +1,10 @@
 <?php
-/** @var array<string, mixed> $pendaftar */
-/** @var array<string, mixed>|null $alamat_aktif */
-/** @var array<int, array<string, mixed>> $faskes_aktif */
-/** @var bool $card_only */
-/** @var bool $is_menunggak */
-/** @var int $jumlah_tunggakan */
-/** @var int $total_tunggakan */
-$pendaftar        = isset($pendaftar) && is_array($pendaftar) ? $pendaftar : [];
-$alamat_aktif     = isset($alamat_aktif) && is_array($alamat_aktif) ? $alamat_aktif : null;
-$faskes_aktif     = isset($faskes_aktif) && is_array($faskes_aktif) ? $faskes_aktif : [];
+$pendaftar        = $pendaftar ?? [];
+$pendaftar        = is_array($pendaftar) ? $pendaftar : [];
+$alamat_aktif     = $alamat_aktif ?? null;
+$alamat_aktif     = is_array($alamat_aktif) ? $alamat_aktif : null;
+$faskes_aktif     = $faskes_aktif ?? [];
+$faskes_aktif     = is_array($faskes_aktif) ? $faskes_aktif : [];
 $card_only        = !empty($card_only);
 $is_menunggak     = !empty($is_menunggak);
 $jumlah_tunggakan = (int) ($jumlah_tunggakan ?? 0);
@@ -69,7 +65,7 @@ $webText        = 'www.bpjs-kesehatan.go.id';
 ?>
 
 <style>
-  .bpjs-card-stage { display: grid; gap: 14px; justify-items: center; }
+  .bpjs-card-stage { display: grid; gap: 16px; justify-items: center; }
   .bpjs-flipbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
   .bpjs-flipbar .bpjs-face-label {
     color: #5b6b62; font-size: .82rem; font-weight: 600;
@@ -84,27 +80,107 @@ $webText        = 'www.bpjs-kesehatan.go.id';
   .bpjs-btn:hover { background: #f2f5f3; }
   .bpjs-btn-primary { background: #0c8f4a; border-color: #0c8f4a; color: #ffffff; font-weight: 600; }
   .bpjs-btn-primary:hover { background: #086a37; border-color: #086a37; color: #ffffff; }
-  .bpjs-scene { perspective: 1400px; width: 100%; max-width: 520px; }
+
+  /* Panggung 3D Interaktif Kartu KIS */
+  .bpjs-scene {
+    perspective: 1400px;
+    width: 100%;
+    max-width: 520px;
+    padding: 8px 6px 18px;
+    position: relative;
+  }
+  .bpjs-tilt-wrap {
+    position: relative;
+    width: 100%;
+    transform-style: preserve-3d;
+    transform: rotateX(4deg) rotateY(-5deg);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+  .bpjs-tilt-wrap.is-tilting {
+    transition: transform 0.08s linear;
+  }
+  .bpjs-card-floor-shadow {
+    position: absolute;
+    left: 6%;
+    right: 6%;
+    bottom: -14px;
+    height: 26px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.32) 0%, rgba(15, 23, 42, 0.08) 55%, transparent 78%);
+    filter: blur(8px);
+    pointer-events: none;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+  }
   .bpjs-card3d {
-    position: relative; width: 100%; aspect-ratio: 500/315;
-    transition: transform .7s cubic-bezier(.3,.7,.2,1);
+    position: relative;
+    width: 100%;
+    aspect-ratio: 500/315;
+    transition: transform .72s cubic-bezier(.25,.8,.25,1);
     transform-style: preserve-3d;
     cursor: pointer;
   }
   .bpjs-card3d.flipped { transform: rotateY(180deg); }
   .bpjs-card3d.is-suspended .bpjs-face svg {
-    filter: grayscale(42%) drop-shadow(0 6px 14px rgba(185, 28, 28, .25));
+    filter: grayscale(42%);
   }
-  @media (prefers-reduced-motion: reduce) { .bpjs-card3d { transition: none; } }
+
   .bpjs-face {
-    position: absolute; inset: 0;
-    backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    overflow: hidden;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    box-shadow:
+      0 3px 0 rgba(15, 23, 42, 0.14),
+      0 18px 38px rgba(15, 23, 42, 0.22),
+      0 6px 14px rgba(15, 23, 42, 0.12),
+      inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  }
+  .bpjs-card3d.is-suspended .bpjs-face {
+    box-shadow:
+      0 3px 0 rgba(153, 27, 27, 0.22),
+      0 18px 36px rgba(185, 28, 28, 0.22),
+      0 6px 14px rgba(15, 23, 42, 0.12);
   }
   .bpjs-face svg {
-    display: block; width: 100%; height: 100%;
-    filter: drop-shadow(0 6px 14px rgba(0,0,0,.22));
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .bpjs-face.back { transform: rotateY(180deg); }
+
+  /* Kilau cahaya / laminasi 3D di atas kartu (tidak memengaruhi SVG ekspor PNG) */
+  .bpjs-card-glare {
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    pointer-events: none;
+    background: radial-gradient(
+      circle at var(--glare-x, 28%) var(--glare-y, 22%),
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.10) 32%,
+      rgba(255, 255, 255, 0) 64%
+    );
+    mix-blend-mode: soft-light;
+    opacity: var(--glare-o, 0.55);
+    transition: opacity 0.25s ease;
+  }
+  .bpjs-face::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow: inset 0 -2px 5px rgba(15, 23, 42, 0.14);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bpjs-card3d,
+    .bpjs-tilt-wrap { transition: none; transform: none; }
+  }
   .bpjs-card-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .bpjs-card-hint { font-size: .8rem; color: #5b6b62; margin: 0; text-align: center; }
 </style>
@@ -133,144 +209,178 @@ $webText        = 'www.bpjs-kesehatan.go.id';
   </div>
   <?php endif; ?>
 
-  <div class="bpjs-scene">
-    <div class="bpjs-card3d <?= $is_menunggak ? 'is-suspended' : '' ?>" id="bpjsCard3d" title="Klik untuk membalik kartu KIS">
+  <div class="bpjs-scene" id="bpjsCardScene">
+    <div class="bpjs-card-floor-shadow" id="bpjsCardShadow" aria-hidden="true"></div>
+    <div class="bpjs-tilt-wrap" id="bpjsTiltWrap">
+      <div class="bpjs-card3d <?= $is_menunggak ? 'is-suspended' : '' ?>" id="bpjsCard3d" title="Klik untuk membalik kartu KIS">
 
-      <!-- ===== SISI DEPAN: KARTU INDONESIA SEHAT ===== -->
-      <div class="bpjs-face front">
-        <svg id="svgFront" viewBox="0 0 500 315" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" role="img" aria-label="Sisi depan Kartu Indonesia Sehat">
-          <defs>
-            <clipPath id="clipF"><rect width="500" height="315" rx="20"/></clipPath>
-            <linearGradient id="kisTopGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#0b8f49"/>
-              <stop offset="0.55" stop-color="#17a656"/>
-              <stop offset="1" stop-color="#09733b"/>
-            </linearGradient>
-            <linearGradient id="kisRibbonBlue" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stop-color="#0b5ea8"/>
-              <stop offset="1" stop-color="#1d85d6"/>
-            </linearGradient>
-            <linearGradient id="kisBgLight" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#ffffff"/>
-              <stop offset="1" stop-color="#eef7f2"/>
-            </linearGradient>
-          </defs>
+        <!-- ===== SISI DEPAN: KARTU INDONESIA SEHAT ===== -->
+        <div class="bpjs-face front">
+          <svg id="svgFront" viewBox="0 0 500 315" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" role="img" aria-label="Sisi depan Kartu Indonesia Sehat">
+            <defs>
+              <clipPath id="clipF"><rect width="500" height="315" rx="20"/></clipPath>
+              <linearGradient id="kisTopGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#0b8f49"/>
+                <stop offset="0.55" stop-color="#17a656"/>
+                <stop offset="1" stop-color="#09733b"/>
+              </linearGradient>
+              <linearGradient id="kisRibbonBlue" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#0b5ea8"/>
+                <stop offset="1" stop-color="#1d85d6"/>
+              </linearGradient>
+              <linearGradient id="kisBgLight" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#ffffff"/>
+                <stop offset="1" stop-color="#eef7f2"/>
+              </linearGradient>
+            </defs>
 
-          <g clip-path="url(#clipF)">
-            <!-- Latar Putih-Mint -->
-            <rect width="500" height="315" fill="url(#kisBgLight)"/>
+            <g clip-path="url(#clipF)">
+              <!-- Latar Putih-Mint -->
+              <rect width="500" height="315" fill="url(#kisBgLight)"/>
 
-            <!-- Pita Hijau Atas Utama -->
-            <path d="M0 0 H500 V158 C385 186 245 142 0 176 Z" fill="url(#kisTopGrad)"/>
-            <!-- Aksen Gelombang Hijau Muda & Biru -->
-            <path d="M0 168 C190 132 355 180 500 148 V170 C355 202 190 156 0 186 Z" fill="#8cc63f" opacity="0.9"/>
-            <path d="M0 180 C205 150 365 204 500 166 V182 C365 218 205 168 0 196 Z" fill="url(#kisRibbonBlue)" opacity="0.92"/>
+              <!-- Pita Hijau Atas Utama -->
+              <path d="M0 0 H500 V158 C385 186 245 142 0 176 Z" fill="url(#kisTopGrad)"/>
+              <!-- Aksen Gelombang Hijau Muda & Biru -->
+              <path d="M0 168 C190 132 355 180 500 148 V170 C355 202 190 156 0 186 Z" fill="#8cc63f" opacity="0.9"/>
+              <path d="M0 180 C205 150 365 204 500 166 V182 C365 218 205 168 0 196 Z" fill="url(#kisRibbonBlue)" opacity="0.92"/>
 
-            <!-- Ornamen Lingkaran Lembut pada Area Hijau -->
-            <circle cx="430" cy="45" r="78" fill="#ffffff" opacity="0.07"/>
-            <circle cx="75" cy="120" r="65" fill="#8cc63f" opacity="0.14"/>
+              <!-- Ornamen Lingkaran Lembut pada Area Hijau -->
+              <circle cx="430" cy="45" r="78" fill="#ffffff" opacity="0.07"/>
+              <circle cx="75" cy="120" r="65" fill="#8cc63f" opacity="0.14"/>
 
-            <!-- Header Kanan Atas: Identitas Nasional -->
-            <text x="26" y="34" font-family="'Segoe UI',Arial,sans-serif" font-size="10.5" font-weight="700" fill="#d9f9e6" letter-spacing="1.2">JAMINAN KESEHATAN NASIONAL</text>
+              <!-- Header Atas: Identitas Nasional -->
+              <text x="26" y="34" font-family="'Segoe UI',Arial,sans-serif" font-size="10.5" font-weight="700" fill="#d9f9e6" letter-spacing="1.2">JAMINAN KESEHATAN NASIONAL</text>
 
-            <?php if ($is_menunggak): ?>
-            <!-- Stempel Status Nonaktif Sementara -->
-            <rect x="308" y="18" width="168" height="24" rx="12" fill="#dc2626"/>
-            <text x="392" y="33.5" text-anchor="middle" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="800" fill="#ffffff" letter-spacing="0.6">NONAKTIF &bull; MENUNGGAK</text>
-            <?php endif; ?>
-
-            <!-- Judul Utama KARTU INDONESIA SEHAT -->
-            <text x="26" y="84" font-family="'Segoe UI',Arial,sans-serif" font-size="29" font-weight="800" fill="#ffffff" letter-spacing="0.4">KARTU INDONESIA</text>
-            <text x="26" y="118" font-family="'Segoe UI',Arial,sans-serif" font-size="31" font-weight="800" fill="#f5eb3b" letter-spacing="1.2">SEHAT</text>
-
-            <!-- Chip Dekoratif & Nomor Kartu Ringkas -->
-            <rect x="26" y="214" width="44" height="32" rx="6" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1"/>
-            <line x1="26" y1="225" x2="70" y2="225" stroke="#94a3b8" stroke-width="1"/>
-            <line x1="26" y1="236" x2="70" y2="236" stroke="#94a3b8" stroke-width="1"/>
-            <line x1="48" y1="214" x2="48" y2="246" stroke="#94a3b8" stroke-width="1"/>
-
-            <text x="82" y="227" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="600" fill="#64748b">NOMOR KARTU PESERTA</text>
-            <text x="82" y="245" font-family="'Lucida Console','Courier New',monospace" font-size="15.5" font-weight="700" fill="#0f172a" letter-spacing="1"><?= esc($noKartuRaw) ?></text>
-
-            <!-- Logo BPJS Kesehatan di Kanan Bawah -->
-            <g transform="translate(274, 240)">
-              <circle cx="20" cy="24" r="18" fill="none" stroke="#0c8f4a" stroke-width="3.5"/>
-              <path d="M12 24 C12 16 28 16 28 24 C28 32 12 32 12 24 Z" fill="#0b5ea8" opacity="0.9"/>
-              <path d="M20 11 C25 17 25 31 20 37 C15 31 15 17 20 11 Z" fill="#8cc63f" opacity="0.9"/>
-              <circle cx="20" cy="24" r="4" fill="#ffffff"/>
-              <text x="46" y="23" font-family="'Segoe UI',Arial,sans-serif" font-size="22" font-weight="800" fill="#0b5ea8">BPJS</text>
-              <text x="103" y="23" font-family="'Segoe UI',Arial,sans-serif" font-size="19" font-weight="800" fill="#0c8f4a">Kesehatan</text>
-              <text x="46" y="37" font-family="'Segoe UI',Arial,sans-serif" font-size="7.2" font-weight="600" fill="#475569">Badan Penyelenggara Jaminan Sosial</text>
-            </g>
-
-            <!-- Garis Bawah Halus -->
-            <rect x="0" y="303" width="500" height="12" fill="<?= $is_menunggak ? '#dc2626' : '#0b5ea8' ?>"/>
-            <rect x="0" y="303" width="210" height="12" fill="<?= $is_menunggak ? '#991b1b' : '#0c8f4a' ?>"/>
-          </g>
-        </svg>
-      </div>
-
-      <!-- ===== SISI BELAKANG: DATA PESERTA KIS + BARCODE + QR ===== -->
-      <div class="bpjs-face back">
-        <svg id="svgBack" viewBox="0 0 500 315" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" role="img" aria-label="Sisi belakang Kartu Indonesia Sehat">
-          <defs>
-            <clipPath id="clipB"><rect width="500" height="315" rx="20"/></clipPath>
-          </defs>
-          <g clip-path="url(#clipB)">
-            <!-- Latar Putih Bersih -->
-            <rect width="500" height="315" fill="#ffffff"/>
-            <!-- Strip Header Hijau-Biru -->
-            <rect x="0" y="0" width="500" height="32" fill="<?= $is_menunggak ? '#b91c1c' : '#0c8f4a' ?>"/>
-            <polygon points="340,0 500,0 500,32 320,32" fill="<?= $is_menunggak ? '#7f1d1d' : '#0b5ea8' ?>"/>
-
-            <text x="20" y="20" font-family="'Segoe UI',Arial,sans-serif" font-size="11.5" font-weight="800" fill="#ffffff" letter-spacing="0.6">KARTU INDONESIA SEHAT<?= $is_menunggak ? ' (NONAKTIF)' : '' ?></text>
-            <text x="480" y="20" text-anchor="end" font-family="'Segoe UI',Arial,sans-serif" font-size="10" font-weight="700" fill="#e0f2fe">BPJS KESEHATAN</text>
-
-            <!-- Barcode Code128 di Kiri Atas -->
-            <image id="iBarcode" x="20" y="40" width="195" height="34" preserveAspectRatio="none"/>
-
-            <!-- Tabel Data Peserta (Sisi Belakang) -->
-            <g font-family="'Segoe UI',Arial,sans-serif" font-size="10.2" fill="#0f172a">
-              <text x="20" y="92" font-weight="600" fill="#475569">Nomor Kartu</text>
-              <text x="115" y="92" font-weight="700">: <?= esc($noKartuRaw) ?></text>
-
-              <text x="20" y="109" font-weight="600" fill="#475569">Nama</text>
-              <text x="115" y="109" font-weight="700">: <?= esc(mb_strimwidth($namaKartu, 0, 38, '...')) ?></text>
-
-              <text x="20" y="126" font-weight="600" fill="#475569">Alamat</text>
-              <text x="115" y="126" font-weight="600">: <?= esc(mb_strimwidth($alamatBaris1, 0, 44, '...')) ?></text>
-              <?php if ($alamatBaris2 !== ''): ?>
-              <text x="122" y="140" font-weight="600"><?= esc(mb_strimwidth($alamatBaris2, 0, 44, '...')) ?></text>
+              <?php if ($is_menunggak): ?>
+              <!-- Stempel Status Nonaktif Sementara -->
+              <rect x="308" y="18" width="168" height="24" rx="12" fill="#dc2626"/>
+              <text x="392" y="33.5" text-anchor="middle" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="800" fill="#ffffff" letter-spacing="0.6">NONAKTIF &bull; MENUNGGAK</text>
               <?php endif; ?>
 
-              <text x="20" y="158" font-weight="600" fill="#475569">Tanggal Lahir</text>
-              <text x="115" y="158" font-weight="600">: <?= esc($tglLahir) ?></text>
+              <!-- Judul Utama KARTU INDONESIA SEHAT -->
+              <text x="26" y="84" font-family="'Segoe UI',Arial,sans-serif" font-size="29" font-weight="800" fill="#ffffff" letter-spacing="0.4">KARTU INDONESIA</text>
+              <text x="26" y="118" font-family="'Segoe UI',Arial,sans-serif" font-size="31" font-weight="800" fill="#f5eb3b" letter-spacing="1.2">SEHAT</text>
 
-              <text x="20" y="175" font-weight="600" fill="#475569">NIK</text>
-              <text x="115" y="175" font-weight="600">: <?= esc($nikPeserta) ?></text>
+              <!-- Chip Dekoratif & Nomor Kartu Ringkas -->
+              <rect x="26" y="214" width="44" height="32" rx="6" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1"/>
+              <line x1="26" y1="225" x2="70" y2="225" stroke="#94a3b8" stroke-width="1"/>
+              <line x1="26" y1="236" x2="70" y2="236" stroke="#94a3b8" stroke-width="1"/>
+              <line x1="48" y1="214" x2="48" y2="246" stroke="#94a3b8" stroke-width="1"/>
 
-              <text x="20" y="192" font-weight="600" fill="#475569">Faskes Tingkat I</text>
-              <text x="115" y="192" font-weight="700" fill="#0b5ea8">: <?= esc(mb_strimwidth($namaFaskesTk1, 0, 36, '...')) ?></text>
+              <text x="82" y="227" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="600" fill="#64748b">NOMOR KARTU PESERTA</text>
+              <text x="82" y="245" font-family="'Lucida Console','Courier New',monospace" font-size="15.5" font-weight="700" fill="#0f172a" letter-spacing="1"><?= esc($noKartuRaw) ?></text>
+
+              <!-- Logo Resmi BPJS Kesehatan di Kanan Bawah -->
+              <g transform="translate(270, 238)">
+                <!-- Simbol Gotong Royong 4 Figur & Palang Panah Hijau (100x100 -> 45x45) -->
+                <g transform="translate(-2, 1) scale(0.45)">
+                  <!-- 4 Figur Bergandengan (Simetri Putar 90 Derajat) -->
+                  <g fill="#004289" transform="rotate(0 50 50)">
+                    <circle cx="22.5" cy="22.5" r="9.2"/>
+                    <path d="M29.8 14.0 C39.5 7.2 51.5 7.2 62.0 9.8 C52.5 12.2 42.5 19.5 32.8 27.0 A11.2 11.2 0 0 0 29.8 14.0 Z"/>
+                    <path d="M14.8 30.8 A11.2 11.2 0 0 0 28.2 32.1 C26.8 39.5 23.0 46.0 19.8 52.0 C15.2 45.0 13.5 38.0 14.8 30.8 Z"/>
+                  </g>
+                  <g fill="#009b4c" transform="rotate(90 50 50)">
+                    <circle cx="22.5" cy="22.5" r="9.2"/>
+                    <path d="M29.8 14.0 C39.5 7.2 51.5 7.2 62.0 9.8 C52.5 12.2 42.5 19.5 32.8 27.0 A11.2 11.2 0 0 0 29.8 14.0 Z"/>
+                    <path d="M14.8 30.8 A11.2 11.2 0 0 0 28.2 32.1 C26.8 39.5 23.0 46.0 19.8 52.0 C15.2 45.0 13.5 38.0 14.8 30.8 Z"/>
+                  </g>
+                  <g fill="#004289" transform="rotate(180 50 50)">
+                    <circle cx="22.5" cy="22.5" r="9.2"/>
+                    <path d="M29.8 14.0 C39.5 7.2 51.5 7.2 62.0 9.8 C52.5 12.2 42.5 19.5 32.8 27.0 A11.2 11.2 0 0 0 29.8 14.0 Z"/>
+                    <path d="M14.8 30.8 A11.2 11.2 0 0 0 28.2 32.1 C26.8 39.5 23.0 46.0 19.8 52.0 C15.2 45.0 13.5 38.0 14.8 30.8 Z"/>
+                  </g>
+                  <g fill="#009b4c" transform="rotate(270 50 50)">
+                    <circle cx="22.5" cy="22.5" r="9.2"/>
+                    <path d="M29.8 14.0 C39.5 7.2 51.5 7.2 62.0 9.8 C52.5 12.2 42.5 19.5 32.8 27.0 A11.2 11.2 0 0 0 29.8 14.0 Z"/>
+                    <path d="M14.8 30.8 A11.2 11.2 0 0 0 28.2 32.1 C26.8 39.5 23.0 46.0 19.8 52.0 C15.2 45.0 13.5 38.0 14.8 30.8 Z"/>
+                  </g>
+
+                  <!-- 4 Panah Hijau Membentuk Palang Medis Putih di Tengah -->
+                  <g fill="#009b4c">
+                    <path transform="rotate(0 50 50)" d="M38.5 39.0 V35.2 Q38.5 31.7 42.0 31.7 H55.0 V28.7 L61.5 35.2 L55.0 41.7 V38.7 H45.0 V45.5 Z"/>
+                    <path transform="rotate(90 50 50)" d="M38.5 39.0 V35.2 Q38.5 31.7 42.0 31.7 H55.0 V28.7 L61.5 35.2 L55.0 41.7 V38.7 H45.0 V45.5 Z"/>
+                    <path transform="rotate(180 50 50)" d="M38.5 39.0 V35.2 Q38.5 31.7 42.0 31.7 H55.0 V28.7 L61.5 35.2 L55.0 41.7 V38.7 H45.0 V45.5 Z"/>
+                    <path transform="rotate(270 50 50)" d="M38.5 39.0 V35.2 Q38.5 31.7 42.0 31.7 H55.0 V28.7 L61.5 35.2 L55.0 41.7 V38.7 H45.0 V45.5 Z"/>
+                  </g>
+                </g>
+
+                <text x="48" y="24" font-family="'Segoe UI',Arial,sans-serif" font-size="22" font-weight="800" fill="#004289">BPJS</text>
+                <text x="105" y="24" font-family="'Segoe UI',Arial,sans-serif" font-size="19" font-weight="800" fill="#009b4c">Kesehatan</text>
+                <text x="48" y="38" font-family="'Segoe UI',Arial,sans-serif" font-size="7.2" font-weight="600" fill="#475569">Badan Penyelenggara Jaminan Sosial</text>
+              </g>
+
+              <!-- Garis Bawah Halus -->
+              <rect x="0" y="303" width="500" height="12" fill="<?= $is_menunggak ? '#dc2626' : '#0b5ea8' ?>"/>
+              <rect x="0" y="303" width="210" height="12" fill="<?= $is_menunggak ? '#991b1b' : '#0c8f4a' ?>"/>
             </g>
+          </svg>
+          <div class="bpjs-card-glare" aria-hidden="true"></div>
+        </div>
 
-            <!-- Garis Pemisah Syarat & Ketentuan -->
-            <line x1="20" y1="204" x2="480" y2="204" stroke="#cbd5e1" stroke-width="1"/>
+        <!-- ===== SISI BELAKANG: DATA PESERTA KIS + BARCODE + QR ===== -->
+        <div class="bpjs-face back">
+          <svg id="svgBack" viewBox="0 0 500 315" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" role="img" aria-label="Sisi belakang Kartu Indonesia Sehat">
+            <defs>
+              <clipPath id="clipB"><rect width="500" height="315" rx="20"/></clipPath>
+            </defs>
+            <g clip-path="url(#clipB)">
+              <!-- Latar Putih Bersih -->
+              <rect width="500" height="315" fill="#ffffff"/>
+              <!-- Strip Header Hijau-Biru -->
+              <rect x="0" y="0" width="500" height="32" fill="<?= $is_menunggak ? '#b91c1c' : '#0c8f4a' ?>"/>
+              <polygon points="340,0 500,0 500,32 320,32" fill="<?= $is_menunggak ? '#7f1d1d' : '#0b5ea8' ?>"/>
 
-            <!-- Syarat & Ketentuan (3 Poin Resmi KIS) -->
-            <text x="20" y="218" font-family="'Segoe UI',Arial,sans-serif" font-size="8.8" font-weight="700" fill="#0c8f4a">Syarat dan Ketentuan:</text>
-            <g id="bList" font-family="'Segoe UI',Arial,sans-serif" font-size="8.6" font-weight="500" fill="#334155"></g>
+              <text x="20" y="20" font-family="'Segoe UI',Arial,sans-serif" font-size="11.5" font-weight="800" fill="#ffffff" letter-spacing="0.6">KARTU INDONESIA SEHAT<?= $is_menunggak ? ' (NONAKTIF)' : '' ?></text>
+              <text x="480" y="20" text-anchor="end" font-family="'Segoe UI',Arial,sans-serif" font-size="10" font-weight="700" fill="#e0f2fe">BPJS KESEHATAN</text>
 
-            <!-- QR Code di Pojok Kanan Bawah -->
-            <image id="iQr" x="414" y="212" width="66" height="66" preserveAspectRatio="xMidYMid meet"/>
+              <!-- Barcode Code128 di Kiri Atas -->
+              <image id="iBarcode" x="20" y="40" width="195" height="34" preserveAspectRatio="none"/>
 
-            <!-- Footer Bar -->
-            <rect x="0" y="286" width="500" height="29" fill="#f1f5f9"/>
-            <text x="20" y="304" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="700" fill="#0b5ea8"><?= esc($careCenterText) ?></text>
-            <text x="480" y="304" text-anchor="end" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="700" fill="#0c8f4a"><?= esc($webText) ?></text>
-          </g>
-        </svg>
+              <!-- Tabel Data Peserta (Sisi Belakang) -->
+              <g font-family="'Segoe UI',Arial,sans-serif" font-size="10.2" fill="#0f172a">
+                <text x="20" y="92" font-weight="600" fill="#475569">Nomor Kartu</text>
+                <text x="115" y="92" font-weight="700">: <?= esc($noKartuRaw) ?></text>
+
+                <text x="20" y="109" font-weight="600" fill="#475569">Nama</text>
+                <text x="115" y="109" font-weight="700">: <?= esc(mb_strimwidth($namaKartu, 0, 38, '...')) ?></text>
+
+                <text x="20" y="126" font-weight="600" fill="#475569">Alamat</text>
+                <text x="115" y="126" font-weight="600">: <?= esc(mb_strimwidth($alamatBaris1, 0, 44, '...')) ?></text>
+                <?php if ($alamatBaris2 !== ''): ?>
+                <text x="122" y="140" font-weight="600"><?= esc(mb_strimwidth($alamatBaris2, 0, 44, '...')) ?></text>
+                <?php endif; ?>
+
+                <text x="20" y="158" font-weight="600" fill="#475569">Tanggal Lahir</text>
+                <text x="115" y="158" font-weight="600">: <?= esc($tglLahir) ?></text>
+
+                <text x="20" y="175" font-weight="600" fill="#475569">NIK</text>
+                <text x="115" y="175" font-weight="600">: <?= esc($nikPeserta) ?></text>
+
+                <text x="20" y="192" font-weight="600" fill="#475569">Faskes Tingkat I</text>
+                <text x="115" y="192" font-weight="700" fill="#0b5ea8">: <?= esc(mb_strimwidth($namaFaskesTk1, 0, 36, '...')) ?></text>
+              </g>
+
+              <!-- Garis Pemisah Syarat & Ketentuan -->
+              <line x1="20" y1="204" x2="480" y2="204" stroke="#cbd5e1" stroke-width="1"/>
+
+              <!-- Syarat & Ketentuan (3 Poin Resmi KIS) -->
+              <text x="20" y="218" font-family="'Segoe UI',Arial,sans-serif" font-size="8.8" font-weight="700" fill="#0c8f4a">Syarat dan Ketentuan:</text>
+              <g id="bList" font-family="'Segoe UI',Arial,sans-serif" font-size="8.6" font-weight="500" fill="#334155"></g>
+
+              <!-- QR Code di Pojok Kanan Bawah -->
+              <image id="iQr" x="414" y="212" width="66" height="66" preserveAspectRatio="xMidYMid meet"/>
+
+              <!-- Footer Bar -->
+              <rect x="0" y="286" width="500" height="29" fill="#f1f5f9"/>
+              <text x="20" y="304" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="700" fill="#0b5ea8"><?= esc($careCenterText) ?></text>
+              <text x="480" y="304" text-anchor="end" font-family="'Segoe UI',Arial,sans-serif" font-size="9.5" font-weight="700" fill="#0c8f4a"><?= esc($webText) ?></text>
+            </g>
+          </svg>
+          <div class="bpjs-card-glare" aria-hidden="true"></div>
+        </div>
+
       </div>
-
     </div>
   </div>
 
@@ -279,7 +389,7 @@ $webText        = 'www.bpjs-kesehatan.go.id';
     <button type="button" class="bpjs-btn bpjs-btn-primary" id="btnDlFrontCard">Unduh depan (PNG)</button>
     <button type="button" class="bpjs-btn bpjs-btn-primary" id="btnDlBackCard">Unduh belakang (PNG)</button>
   </div>
-  <p class="bpjs-card-hint">Klik kartu atau tombol "Balik kartu" untuk melihat sisi belakang KIS, atau unduh PNG siap cetak.</p>
+  <p class="bpjs-card-hint">Arahkan kursor untuk efek 3D, klik kartu atau tombol "Balik kartu" untuk melihat sisi belakang KIS, atau unduh PNG siap cetak.</p>
   <?php endif; ?>
 </div>
 
@@ -418,6 +528,9 @@ $webText        = 'www.bpjs-kesehatan.go.id';
     }
   }
 
+  const scene     = document.getElementById('bpjsCardScene');
+  const tiltWrap  = document.getElementById('bpjsTiltWrap');
+  const floorShd  = document.getElementById('bpjsCardShadow');
   const card      = document.getElementById('bpjsCard3d');
   const faceLabel = document.getElementById('bpjsFaceLabel');
   const btnFlip   = document.getElementById('btnFlipCard');
@@ -430,6 +543,40 @@ $webText        = 'www.bpjs-kesehatan.go.id';
 
   if (btnFlip) btnFlip.addEventListener('click', toggleFace);
   if (card) card.addEventListener('click', toggleFace);
+
+  // Efek 3D Tilt & Kilau Cahaya mengikuti kursor
+  const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (scene && tiltWrap && !prefersReduced) {
+    scene.addEventListener('mousemove', function (e) {
+      const rect = scene.getBoundingClientRect();
+      const px = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const py = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+      const rotY = (px - 0.5) * 20;
+      const rotX = (0.5 - py) * 16;
+
+      tiltWrap.classList.add('is-tilting');
+      tiltWrap.style.transform = 'rotateX(' + rotX.toFixed(2) + 'deg) rotateY(' + rotY.toFixed(2) + 'deg) scale(1.02)';
+      tiltWrap.style.setProperty('--glare-x', (px * 100).toFixed(1) + '%');
+      tiltWrap.style.setProperty('--glare-y', (py * 100).toFixed(1) + '%');
+      tiltWrap.style.setProperty('--glare-o', '0.9');
+
+      if (floorShd) {
+        floorShd.style.transform = 'translateX(' + (-rotY * 0.9).toFixed(1) + 'px) scale(1.04)';
+      }
+    });
+
+    scene.addEventListener('mouseleave', function () {
+      tiltWrap.classList.remove('is-tilting');
+      tiltWrap.style.transform = 'rotateX(4deg) rotateY(-5deg)';
+      tiltWrap.style.setProperty('--glare-x', '28%');
+      tiltWrap.style.setProperty('--glare-y', '22%');
+      tiltWrap.style.setProperty('--glare-o', '0.55');
+
+      if (floorShd) {
+        floorShd.style.transform = 'translateX(0) scale(1)';
+      }
+    });
+  }
 
   function downloadPng(svgId, filename) {
     const src = document.getElementById(svgId);
