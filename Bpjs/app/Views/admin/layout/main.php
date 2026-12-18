@@ -363,6 +363,8 @@ $admFotoUrl = $hasAdmFoto ? base_url('uploads/profil/' . $adminFoto) : '';
     </main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/js/tabler.min.js"></script>
+<?= $this->renderSection('extra-js') ?>
 <?= view('components/floating_notifications') ?>
+<?= $this->include('components/ui_ux_enhancer') ?>
 </body>
 </html>

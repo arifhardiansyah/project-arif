@@ -660,5 +660,6 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 <?= $this->renderSection('extra-js') ?>
 <?= view('components/floating_notifications') ?>
+<?= $this->include('components/ui_ux_enhancer') ?>
 </body>
 </html>
